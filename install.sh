@@ -49,6 +49,24 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
 fi
 ok "ffmpeg"
 
+# 3.5 Python 3.10+. Default macOS CommandLineTools Python — 3.9, pyannote.audio 4.x нужна 3.10+.
+have_modern_python=0
+for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+  if command -v "$candidate" >/dev/null 2>&1; then
+    ver="$("$candidate" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || echo "0.0")"
+    major="${ver%.*}"; minor="${ver#*.}"
+    if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ]; then
+      have_modern_python=1
+      break
+    fi
+  fi
+done
+if [ "$have_modern_python" = "0" ]; then
+  run "Python 3.10+ не найден, ставлю python@3.12 через brew..."
+  brew install python@3.12
+fi
+ok "Python 3.10+"
+
 # 4. Clone or update
 if [ -d "$INSTALL_DIR/.git" ]; then
   run "обновляю существующую установку в $INSTALL_DIR..."
@@ -113,22 +131,20 @@ if [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null
   fi
 
   HF_TOKENS_URL="https://huggingface.co/settings/tokens"
-  HF_PYAN_DIA_URL="https://huggingface.co/pyannote/speaker-diarization-3.1"
-  HF_PYAN_SEG_URL="https://huggingface.co/pyannote/segmentation-3.0"
+  HF_PYAN_URL="https://huggingface.co/pyannote/speaker-diarization-community-1"
 
   echo ""
   echo "=============================================================="
   echo "  HuggingFace token wizard"
   echo "=============================================================="
-  echo "Нужен токен HuggingFace для скачивания моделей pyannote."
-  echo "Понадобится три вещи (все бесплатные):"
+  echo "Нужен токен HuggingFace для скачивания модели pyannote."
+  echo "Понадобится две вещи (обе бесплатные):"
   echo "  1) создать токен (тип 'Read', НЕ fine-grained)"
-  echo "  2) принять лицензию pyannote/speaker-diarization-3.1"
-  echo "  3) принять лицензию pyannote/segmentation-3.0"
+  echo "  2) принять лицензию pyannote/speaker-diarization-community-1"
   echo ""
-  echo "Как тебе удобнее с этими страницами?"
-  echo "  [Enter/y] — открыть все три разом в браузере"
-  echo "  [o]      — открывать по одной, пошагово (для тех кто не любит 3 вкладки сразу)"
+  echo "Как тебе удобнее?"
+  echo "  [Enter/y] — открыть обе страницы разом в браузере"
+  echo "  [o]      — открывать по одной, пошагово"
   echo "  [n]      — не открывать, просто покажу URL'ы"
   echo ""
   printf "Твой выбор [Y/o/n]: "
@@ -137,43 +153,33 @@ if [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null
 
   case "$BROWSER_CHOICE" in
     y|Y|"")
-      run "открываю 3 страницы в браузере по умолчанию..."
+      run "открываю 2 страницы в браузере по умолчанию..."
       open "$HF_TOKENS_URL" 2>/dev/null || true
       sleep 1
-      open "$HF_PYAN_DIA_URL" 2>/dev/null || true
-      sleep 1
-      open "$HF_PYAN_SEG_URL" 2>/dev/null || true
+      open "$HF_PYAN_URL" 2>/dev/null || true
       echo ""
-      echo "Когда создашь токен (Read) и примешь обе лицензии — вернись сюда."
+      echo "Когда создашь токен (Read) и примешь лицензию — вернись сюда."
       ;;
     o|O)
       echo ""
-      echo "Шаг 1/3. Сейчас открою страницу токенов. Создай токен типа Read,"
+      echo "Шаг 1/2. Сейчас открою страницу токенов. Создай токен типа Read,"
       echo "скопируй его (начинается на hf_...) и вернись сюда."
       printf "Нажми Enter чтобы открыть: "
       read -r _ <"$INPUT_TTY" || true
       open "$HF_TOKENS_URL" 2>/dev/null || true
 
       echo ""
-      echo "Шаг 2/3. Страница лицензии pyannote/speaker-diarization-3.1."
+      echo "Шаг 2/2. Страница лицензии pyannote/speaker-diarization-community-1."
       echo "Нажми 'Agree and access repository'."
       printf "Нажми Enter чтобы открыть: "
       read -r _ <"$INPUT_TTY" || true
-      open "$HF_PYAN_DIA_URL" 2>/dev/null || true
-
-      echo ""
-      echo "Шаг 3/3. Страница лицензии pyannote/segmentation-3.0."
-      echo "Тоже 'Agree and access repository'."
-      printf "Нажми Enter чтобы открыть: "
-      read -r _ <"$INPUT_TTY" || true
-      open "$HF_PYAN_SEG_URL" 2>/dev/null || true
+      open "$HF_PYAN_URL" 2>/dev/null || true
       ;;
     *)
       echo ""
       echo "Ок, браузер не трогаю. Открой сам:"
       echo "  1) $HF_TOKENS_URL  — создай токен типа Read"
-      echo "  2) $HF_PYAN_DIA_URL  — Agree"
-      echo "  3) $HF_PYAN_SEG_URL  — Agree"
+      echo "  2) $HF_PYAN_URL  — Agree"
       ;;
   esac
   echo ""
@@ -200,7 +206,7 @@ if [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null
       ok "токен валиден, сохранён в $ENV_FILE (chmod 600)"
       break
     else
-      err "HF API вернул ошибку. Варианты: токен невалидный, не принял лицензии pyannote, или нет интернета."
+      err "HF API вернул ошибку. Варианты: токен невалидный, не принял лицензию pyannote, или нет интернета."
       printf "Повторить? [y/N]: "
       read -r RETRY <"$INPUT_TTY" || RETRY="n"
       [ "${RETRY:-n}" != "y" ] && [ "${RETRY:-n}" != "Y" ] && { err "установка прервана"; exit 1; }
