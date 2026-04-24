@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Thin wrapper: runs transcribe.py inside the project venv.
+set -euo pipefail
+DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+
+# --update: git pull внутри установочной папки, потом выход.
+if [ "${1:-}" = "--update" ]; then
+  if [ ! -d "$DIR/.git" ]; then
+    echo "[err] $DIR не git-репозиторий — обновлять нечего." >&2
+    echo "      Перезапусти install.sh заново." >&2
+    exit 1
+  fi
+  echo "[..] обновляю transcribe в $DIR..."
+  git -C "$DIR" fetch --depth 1 origin main
+  git -C "$DIR" reset --hard origin/main
+  echo "[..] обновляю Python-зависимости..."
+  "$DIR/.venv/bin/pip" install -U -r "$DIR/requirements.txt"
+  echo "[ok] обновление готово."
+  exit 0
+fi
+
+# Подхватываем HF_TOKEN из ~/.transcribe/.env (если он там есть)
+if [ -z "${HF_TOKEN:-}" ] && [ -f "$DIR/.env" ]; then
+  # shellcheck disable=SC1091
+  source "$DIR/.env"
+fi
+
+exec "$DIR/.venv/bin/python" "$DIR/transcribe.py" "$@"

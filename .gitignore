@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+transcripts/
+*.wav
+*.mp4
+*.m4a
+.DS_Store
+
+CLAUDE.md
+TODOS.md

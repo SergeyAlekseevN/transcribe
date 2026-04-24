@@ -1,0 +1,54 @@
+name: test-install
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  smoke-test-install:
+    name: Smoke-test install.sh on clean macOS arm64
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Confirm runner is Apple Silicon
+        run: |
+          uname -sm
+          if [ "$(uname -m)" != "arm64" ]; then
+            echo "::error::macos-latest runner is not arm64 (got $(uname -m))"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run install.sh in CI mode (skips interactive HF wizard)
+        env:
+          TRANSCRIBE_CI: "1"
+          TRANSCRIBE_REPO_URL: "${{ github.server_url }}/${{ github.repository }}.git"
+          TRANSCRIBE_INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
+          TRANSCRIBE_BIN_DIR: "${{ github.workspace }}/.tmp-bin"
+        run: bash install.sh
+
+      - name: Verify installed artifacts
+        env:
+          INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
+          BIN_DIR: "${{ github.workspace }}/.tmp-bin"
+        run: |
+          set -e
+          test -x "$BIN_DIR/transcribe"            && echo "symlink ok"
+          test -L "$BIN_DIR/transcribe"            && echo "is symlink ok"
+          test -x "$INSTALL_DIR/.venv/bin/python"  && echo "venv ok"
+          test -f "$INSTALL_DIR/.env"              && echo ".env ok"
+          # venv должен уметь импортнуть mlx_whisper и pyannote.audio
+          "$INSTALL_DIR/.venv/bin/python" -c "import mlx_whisper; print('mlx_whisper', mlx_whisper.__name__)"
+          "$INSTALL_DIR/.venv/bin/python" -c "import pyannote.audio; print('pyannote.audio ok')"
+
+      - name: Test --update subcommand (no-op — already at HEAD)
+        env:
+          INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
+        run: |
+          "$INSTALL_DIR/transcribe" --update
