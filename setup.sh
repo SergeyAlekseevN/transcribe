@@ -18,7 +18,11 @@ echo "-> installing Python deps (this can take a while)..."
 ./.venv/bin/pip install -U pip wheel
 ./.venv/bin/pip install -r requirements.txt
 
-cat <<'EOF'
+# Блок "Next steps" — только для ручной установки (cloned repo).
+# При вызове из install.sh передаётся TRANSCRIBE_CALLED_BY_INSTALLER=1 и
+# дальнейшие шаги (HF-токен, symlink, PATH) выполняет install.sh сам.
+if [ -z "${TRANSCRIBE_CALLED_BY_INSTALLER:-}" ]; then
+  cat <<'EOF'
 
 ----------------------------------------------------------------
 Setup done.
@@ -34,3 +38,4 @@ Next steps:
      ./transcribe ~/Downloads/zoom_call.mp4
 ----------------------------------------------------------------
 EOF
+fi

@@ -67,7 +67,7 @@ ok "код на месте: $INSTALL_DIR"
 
 # 5. Python deps
 run "устанавливаю Python-зависимости (может занять 3-5 минут — torch и pyannote большие)..."
-bash "$INSTALL_DIR/setup.sh"
+TRANSCRIBE_CALLED_BY_INSTALLER=1 bash "$INSTALL_DIR/setup.sh"
 ok "Python deps"
 
 # 6. Symlink в ~/.local/bin (без sudo)
@@ -105,25 +105,78 @@ elif [ -n "${HF_TOKEN:-}" ]; then
 fi
 
 if [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null; then
-  echo ""
-  echo "Нужен токен HuggingFace. Открою три страницы в браузере:"
-  echo "  1) https://huggingface.co/settings/tokens — создай токен типа 'Read'"
-  echo "  2) https://huggingface.co/pyannote/speaker-diarization-3.1 — нажми 'Agree' к лицензии"
-  echo "  3) https://huggingface.co/pyannote/segmentation-3.0 — нажми 'Agree' к лицензии"
-  echo ""
-  open "https://huggingface.co/settings/tokens" 2>/dev/null || true
-  sleep 1
-  open "https://huggingface.co/pyannote/speaker-diarization-3.1" 2>/dev/null || true
-  sleep 1
-  open "https://huggingface.co/pyannote/segmentation-3.0" 2>/dev/null || true
-  echo ""
-
   # Читаем с /dev/tty — stdin может быть занят curl|bash
   if [ ! -t 0 ] && [ -r /dev/tty ]; then
     INPUT_TTY=/dev/tty
   else
     INPUT_TTY=/dev/stdin
   fi
+
+  HF_TOKENS_URL="https://huggingface.co/settings/tokens"
+  HF_PYAN_DIA_URL="https://huggingface.co/pyannote/speaker-diarization-3.1"
+  HF_PYAN_SEG_URL="https://huggingface.co/pyannote/segmentation-3.0"
+
+  echo ""
+  echo "=============================================================="
+  echo "  HuggingFace token wizard"
+  echo "=============================================================="
+  echo "Нужен токен HuggingFace для скачивания моделей pyannote."
+  echo "Понадобится три вещи (все бесплатные):"
+  echo "  1) создать токен (тип 'Read', НЕ fine-grained)"
+  echo "  2) принять лицензию pyannote/speaker-diarization-3.1"
+  echo "  3) принять лицензию pyannote/segmentation-3.0"
+  echo ""
+  echo "Как тебе удобнее с этими страницами?"
+  echo "  [Enter/y] — открыть все три разом в браузере"
+  echo "  [o]      — открывать по одной, пошагово (для тех кто не любит 3 вкладки сразу)"
+  echo "  [n]      — не открывать, просто покажу URL'ы"
+  echo ""
+  printf "Твой выбор [Y/o/n]: "
+  read -r BROWSER_CHOICE <"$INPUT_TTY" || BROWSER_CHOICE=""
+  BROWSER_CHOICE="${BROWSER_CHOICE:-y}"
+
+  case "$BROWSER_CHOICE" in
+    y|Y|"")
+      run "открываю 3 страницы в браузере по умолчанию..."
+      open "$HF_TOKENS_URL" 2>/dev/null || true
+      sleep 1
+      open "$HF_PYAN_DIA_URL" 2>/dev/null || true
+      sleep 1
+      open "$HF_PYAN_SEG_URL" 2>/dev/null || true
+      echo ""
+      echo "Когда создашь токен (Read) и примешь обе лицензии — вернись сюда."
+      ;;
+    o|O)
+      echo ""
+      echo "Шаг 1/3. Сейчас открою страницу токенов. Создай токен типа Read,"
+      echo "скопируй его (начинается на hf_...) и вернись сюда."
+      printf "Нажми Enter чтобы открыть: "
+      read -r _ <"$INPUT_TTY" || true
+      open "$HF_TOKENS_URL" 2>/dev/null || true
+
+      echo ""
+      echo "Шаг 2/3. Страница лицензии pyannote/speaker-diarization-3.1."
+      echo "Нажми 'Agree and access repository'."
+      printf "Нажми Enter чтобы открыть: "
+      read -r _ <"$INPUT_TTY" || true
+      open "$HF_PYAN_DIA_URL" 2>/dev/null || true
+
+      echo ""
+      echo "Шаг 3/3. Страница лицензии pyannote/segmentation-3.0."
+      echo "Тоже 'Agree and access repository'."
+      printf "Нажми Enter чтобы открыть: "
+      read -r _ <"$INPUT_TTY" || true
+      open "$HF_PYAN_SEG_URL" 2>/dev/null || true
+      ;;
+    *)
+      echo ""
+      echo "Ок, браузер не трогаю. Открой сам:"
+      echo "  1) $HF_TOKENS_URL  — создай токен типа Read"
+      echo "  2) $HF_PYAN_DIA_URL  — Agree"
+      echo "  3) $HF_PYAN_SEG_URL  — Agree"
+      ;;
+  esac
+  echo ""
 
   ATTEMPTS=0
   while :; do
@@ -155,13 +208,70 @@ if [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null
   done
 fi
 
-# 8. PATH check
-if ! echo ":$PATH:" | grep -q ":$BIN_DIR:"; then
+# 8. PATH wizard
+# Если ~/.local/bin уже в PATH — отлично, просто говорим что команда готова.
+# Если нет — спрашиваем разрешения добавить строку в shell rc-файл.
+PATH_HAS_BIN=0
+if echo ":$PATH:" | grep -q ":$BIN_DIR:"; then
+  PATH_HAS_BIN=1
+fi
+
+# INPUT_TTY мог не быть инициализирован (если HF wizard был пропущен)
+if [ -z "${INPUT_TTY:-}" ]; then
+  if [ ! -t 0 ] && [ -r /dev/tty ]; then
+    INPUT_TTY=/dev/tty
+  else
+    INPUT_TTY=/dev/stdin
+  fi
+fi
+
+if [ "$PATH_HAS_BIN" = "0" ]; then
+  # Определяем какой shell и какой rc-файл правильно трогать
+  USER_SHELL_NAME="$(basename "${SHELL:-/bin/zsh}")"
+  case "$USER_SHELL_NAME" in
+    zsh)  RC_FILE="$HOME/.zshrc" ;;
+    bash) RC_FILE="$HOME/.bash_profile"; [ -f "$HOME/.bashrc" ] && RC_FILE="$HOME/.bashrc" ;;
+    fish) RC_FILE="$HOME/.config/fish/config.fish" ;;
+    *)    RC_FILE="$HOME/.profile" ;;
+  esac
+
+  EXPORT_LINE='export PATH="$HOME/.local/bin:$PATH"'
+  [ "$USER_SHELL_NAME" = "fish" ] && EXPORT_LINE='set -gx PATH $HOME/.local/bin $PATH'
+
   echo ""
-  warn "$BIN_DIR не в твоём PATH."
-  warn "Добавь в ~/.zshrc (или ~/.bashrc):"
-  echo "    export PATH=\"\$HOME/.local/bin:\$PATH\""
-  warn "Потом открой новый терминал — команда transcribe станет доступна."
+  echo "=============================================================="
+  echo "  PATH setup"
+  echo "=============================================================="
+  echo "$BIN_DIR не в твоём PATH — команда 'transcribe' пока не найдётся."
+  echo ""
+  echo "Могу добавить эту строку в $RC_FILE:"
+  echo "    $EXPORT_LINE"
+  echo ""
+  printf "Добавить автоматически? [Y/n]: "
+  read -r PATH_CHOICE <"$INPUT_TTY" || PATH_CHOICE=""
+  PATH_CHOICE="${PATH_CHOICE:-y}"
+
+  if [ "$PATH_CHOICE" = "y" ] || [ "$PATH_CHOICE" = "Y" ]; then
+    # Идемпотентность: если такая строка (или ~/.local/bin в PATH) уже есть — не дублируем
+    if [ -f "$RC_FILE" ] && grep -Eq '(\.local/bin.*PATH|PATH.*\.local/bin)' "$RC_FILE" 2>/dev/null; then
+      warn "в $RC_FILE уже есть упоминание ~/.local/bin, не дублирую"
+    else
+      {
+        echo ""
+        echo "# Added by transcribe installer ($(date +%Y-%m-%d))"
+        echo "$EXPORT_LINE"
+      } >> "$RC_FILE"
+      ok "добавлено в $RC_FILE"
+    fi
+    echo ""
+    echo "Для ТЕКУЩЕГО терминала выполни одно из:"
+    echo "    source $RC_FILE"
+    echo "    # или просто открой новый терминал"
+  else
+    warn "Ок, не трогаю $RC_FILE. Добавь сам когда захочешь:"
+    echo "    $EXPORT_LINE"
+    echo "Или запускай по полному пути: $BIN_DIR/transcribe"
+  fi
 fi
 
 # 9. Done
@@ -169,9 +279,15 @@ echo ""
 echo "---"
 ok "готово."
 echo ""
-echo "Попробуй:"
-echo "  transcribe --help"
-echo "  transcribe ~/Downloads/zoom.mp4"
+if [ "$PATH_HAS_BIN" = "1" ]; then
+  echo "Попробуй прямо сейчас:"
+  echo "  transcribe --help"
+  echo "  transcribe ~/Downloads/zoom.mp4"
+else
+  echo "После source/перезапуска терминала:"
+  echo "  transcribe --help"
+  echo "  transcribe ~/Downloads/zoom.mp4"
+fi
 echo ""
 echo "Обновиться позже: transcribe --update"
 echo "Снести: rm -rf $INSTALL_DIR $BIN_DIR/transcribe"
