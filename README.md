@@ -12,7 +12,7 @@
 1. **ffmpeg** извлекает аудио в 16kHz mono WAV (оптимально для обеих моделей).
 2. **Параллельно**:
    - `mlx-whisper` (whisper-large-v3-turbo на MLX) → сегменты с таймкодами.
-   - `pyannote` (speaker-diarization-3.1) → интервалы спикеров.
+   - `pyannote` (speaker-diarization-community-1) → интервалы спикеров.
 3. **Склейка** по максимальному перекрытию во времени → итоговые сегменты с `speaker`.
 4. Сохраняются `.txt` (для чтения), `.srt` (субтитры), `.json` (сырые данные).
 
@@ -43,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/SergeyAlekseevN/transcribe/main/ins
 3. Клонирует репо в `~/.transcribe/`
 4. Создаст venv и поставит Python-зависимости (`torch`, `mlx-whisper`, `pyannote.audio`) — 3-5 минут
 5. Сделает symlink `~/.local/bin/transcribe` (без sudo)
-6. Откроет браузер на страницах HuggingFace и проведёт через HF-token wizard (включая клики "Agree" на лицензии pyannote)
+6. Откроет браузер на страницах HuggingFace и проведёт через HF-token wizard (включая клик "Agree" на лицензию pyannote)
 7. Сохранит токен в `~/.transcribe/.env` (chmod 600) — твой `~/.zshrc` не тронет
 
 После установки:
@@ -84,10 +84,9 @@ export HF_TOKEN="hf_..."  # или положи в ~/.transcribe/.env
 ./transcribe ~/Downloads/zoom_call.mp4
 ```
 
-Нужен токен HuggingFace типа **Read** ([huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)) и принятые лицензии pyannote:
+Нужен токен HuggingFace типа **Read** ([huggingface.co/settings/tokens](https://huggingface.co/settings/tokens)) и принятая лицензия pyannote:
 
-- [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
-- [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
+- [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
 
 ## Использование
 
@@ -189,11 +188,11 @@ brew install ffmpeg
 ```
 
 ### 401 / 403 от HuggingFace
-Токен не подхватился, либо не принял лицензии.
+Токен не подхватился, либо не принял лицензию.
 ```bash
 echo $HF_TOKEN  # должен быть не пустой
 ```
-Если пусто — `source ~/.zshrc` или новый терминал. Если токен есть — проверь, принял ли лицензии на обеих страницах pyannote.
+Если пусто — `source ~/.zshrc` или новый терминал. Если токен есть — проверь, принял ли лицензию на [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
 
 ### Зависает / OOM
 ```bash

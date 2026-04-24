@@ -11,7 +11,7 @@ Usage:
   transcribe.py path/to/zoom.mp4 [options]
 
 Env:
-  HF_TOKEN — HuggingFace token with access to pyannote/speaker-diarization-3.1
+  HF_TOKEN — HuggingFace token with access to pyannote/speaker-diarization-community-1
 """
 
 import argparse
@@ -55,8 +55,8 @@ def diarize(audio_path: Path, hf_token: str, min_speakers, max_speakers) -> list
     import torch
 
     pipeline = Pipeline.from_pretrained(
-        "pyannote/speaker-diarization-3.1",
-        use_auth_token=hf_token,
+        "pyannote/speaker-diarization-community-1",
+        token=hf_token,
     )
     if torch.backends.mps.is_available():
         pipeline.to(torch.device("mps"))
@@ -68,8 +68,9 @@ def diarize(audio_path: Path, hf_token: str, min_speakers, max_speakers) -> list
         kwargs["max_speakers"] = max_speakers
 
     diarization = pipeline(str(audio_path), **kwargs)
+    annotation = getattr(diarization, "speaker_diarization", diarization)
     return [(turn.start, turn.end, spk)
-            for turn, _, spk in diarization.itertracks(yield_label=True)]
+            for turn, _, spk in annotation.itertracks(yield_label=True)]
 
 
 def assign_speakers(whisper_segments: list, diar_segments: list) -> list:
