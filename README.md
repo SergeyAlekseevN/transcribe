@@ -54,7 +54,13 @@ transcribe ~/Downloads/zoom_call.mp4
 
 Обновиться: `transcribe --update` (делает `git pull` + пересобирает зависимости).
 
-Снести: `rm -rf ~/.transcribe ~/.local/bin/transcribe`.
+Снести: `transcribe --uninstall` (удаляет `~/.transcribe/` + symlink, интерактивно спрашивает про HuggingFace-кеш). Или тем же `curl | bash` с `uninstall.sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SergeyAlekseevN/transcribe/main/uninstall.sh | bash
+```
+
+Скрипт не трогает `ffmpeg` (он в brew, общий) и строку PATH в `~/.zshrc` — эти вещи могут использоваться другими инструментами, убирай сам если хочешь.
 
 ### Если `~/.local/bin` не в PATH
 
@@ -213,11 +219,12 @@ echo $HF_TOKEN  # должен быть не пустой
 transcribe/
 ├── README.md                          # этот файл
 ├── install.sh                         # one-shot установщик (curl | bash)
+├── uninstall.sh                       # удаление — transcribe --uninstall или curl | bash
 ├── setup.sh                           # подкоманда install.sh — создаёт venv, ставит deps
 ├── requirements.txt                   # Python зависимости
-├── transcribe                         # bash-враппер (подхватывает .env, --update)
+├── transcribe                         # bash-враппер (подхватывает .env, --update, --uninstall)
 ├── transcribe.py                      # основной скрипт
-├── .github/workflows/test-install.yml # CI-проверка install.sh на свежем macos-latest
+├── .github/workflows/test-install.yml # CI-проверка install.sh + uninstall.sh на свежем macos-latest
 └── .venv/                             # Python venv (создаётся setup.sh, в git не коммитится)
 ```
 

@@ -19,6 +19,19 @@ if [ "${1:-}" = "--update" ]; then
   exit 0
 fi
 
+# --uninstall: делегируем к uninstall.sh. exec заменяет процесс — bash
+# прочитает файл в память до exec, self-deletion скрипта безопасен.
+if [ "${1:-}" = "--uninstall" ]; then
+  if [ -f "$DIR/uninstall.sh" ]; then
+    exec bash "$DIR/uninstall.sh"
+  else
+    echo "[err] $DIR/uninstall.sh не найден." >&2
+    echo "      Запусти remote uninstall:" >&2
+    echo "      curl -fsSL https://raw.githubusercontent.com/SergeyAlekseevN/transcribe/main/uninstall.sh | bash" >&2
+    exit 1
+  fi
+fi
+
 # Подхватываем HF_TOKEN из ~/.transcribe/.env (если он там есть)
 if [ -z "${HF_TOKEN:-}" ] && [ -f "$DIR/.env" ]; then
   # shellcheck disable=SC1091

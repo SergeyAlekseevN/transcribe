@@ -52,3 +52,28 @@ jobs:
           INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
         run: |
           "$INSTALL_DIR/transcribe" --update
+
+      - name: Test uninstall.sh
+        env:
+          TRANSCRIBE_INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
+          TRANSCRIBE_BIN_DIR: "${{ github.workspace }}/.tmp-bin"
+        run: |
+          # HF-кеш в CI не существует (модели не скачивали),
+          # поэтому интерактивный prompt про него не сработает.
+          bash uninstall.sh
+
+      - name: Verify uninstall removed everything
+        env:
+          INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
+          BIN_DIR: "${{ github.workspace }}/.tmp-bin"
+        run: |
+          set -e
+          if [ -e "$INSTALL_DIR" ]; then
+            echo "::error::install dir still exists after uninstall: $INSTALL_DIR"
+            exit 1
+          fi
+          if [ -L "$BIN_DIR/transcribe" ] || [ -e "$BIN_DIR/transcribe" ]; then
+            echo "::error::transcribe symlink still exists after uninstall"
+            exit 1
+          fi
+          echo "uninstall removed everything as expected"
