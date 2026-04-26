@@ -25,7 +25,7 @@ WhisperX делает то же самое одной командой, но п�
 ## Требования
 
 - macOS, Apple Silicon (M1/M2/M3/M4). На Intel не работает — mlx-whisper привязан к Apple Silicon.
-- Homebrew (скрипт сам проверит)
+- Homebrew — должен быть установлен заранее ([brew.sh](https://brew.sh)). Скрипт проверит и подскажет, если его нет.
 - HuggingFace аккаунт с токеном (бесплатно — wizard при установке)
 - ~4 GB места на диске под модели (скачиваются при первом запуске)
 - ~8 GB RAM минимум (для параллельного режима)
@@ -71,6 +71,30 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 
 И открой новый терминал.
+
+## Как это выглядит при запуске
+
+Запустил `transcribe` на часовом Zoom-звонке — увидишь примерно это (цвета в реальном терминале — `[ok]` зелёный, `[..]` жёлтый, `[err]` красный):
+
+```
+$ transcribe ~/Downloads/team-sync.mp4
+[..] 14:02:11 извлекаю аудио → team-sync.wav
+[..] 14:02:23 транскрибирую (mlx-community/whisper-large-v3-turbo) + диаризую параллельно ~ 15-20 мин для часового звонка
+[14:03:23] работа: прошло 1m 0s
+[14:04:23] работа: прошло 2m 0s
+[14:05:23] работа: прошло 3m 0s
+... (heartbeat каждые 60 сек, чтоб видеть что не зависло)
+[14:18:51] работа: прошло 16m 28s
+[ok] 14:19:04 обе фазы готовы за 16m 41s
+[..] 14:19:04 склейка: 487 текстовых сегментов × 312 speaker-turns
+[ok] 14:19:05 готово. спикеры: SPEAKER_00, SPEAKER_01, SPEAKER_02
+[14:19:05] вывод:
+  /Users/you/Downloads/transcripts/team-sync.txt
+  /Users/you/Downloads/transcripts/team-sync.srt
+  /Users/you/Downloads/transcripts/team-sync.json
+```
+
+Если что-то не так с HuggingFace (невалидный токен, не принята лицензия) — скрипт переведёт ошибку на человеческий и подскажет что починить, а не вывалит Python traceback.
 
 ## Ручная установка (для разработки)
 
@@ -189,10 +213,19 @@ brew install ffmpeg
 
 ### 401 / 403 от HuggingFace
 Токен не подхватился, либо не принял лицензию.
+
+После установки через `install.sh` токен живёт в `~/.transcribe/.env` (chmod 600). Проверь:
+```bash
+cat ~/.transcribe/.env  # должна быть строка export HF_TOKEN=hf_...
+```
+
+Если запускаешь руками из клона репо — токен берётся из переменной окружения:
 ```bash
 echo $HF_TOKEN  # должен быть не пустой
 ```
-Если пусто — `source ~/.zshrc` или новый терминал. Если токен есть — проверь, принял ли лицензию на [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
+Если пусто — `source ~/.zshrc` или новый терминал.
+
+Если токен есть, но всё равно 403 — проверь, принял ли лицензию на [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) (кнопка "Agree and access repository" вверху страницы).
 
 ### Зависает / OOM
 ```bash

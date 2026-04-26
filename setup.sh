@@ -59,10 +59,9 @@ if [ -z "${TRANSCRIBE_CALLED_BY_INSTALLER:-}" ]; then
 Setup done.
 
 Next steps:
-  1. Get HuggingFace token: https://huggingface.co/settings/tokens
-  2. Accept licenses:
-     - https://huggingface.co/pyannote/speaker-diarization-3.1
-     - https://huggingface.co/pyannote/segmentation-3.0
+  1. Get HuggingFace token (тип Read): https://huggingface.co/settings/tokens
+  2. Accept the license:
+     - https://huggingface.co/pyannote/speaker-diarization-community-1
   3. Add to ~/.zshrc:
      export HF_TOKEN="hf_..."
   4. Reload shell, then:
