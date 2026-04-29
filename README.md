@@ -79,6 +79,7 @@ export PATH="$HOME/.local/bin:$PATH"
 ```
 $ transcribe ~/Downloads/team-sync.mp4
 [..] 14:02:11 извлекаю аудио → team-sync.wav
+[ok] 14:02:22 аудио готово за 0m 11s
 [..] 14:02:23 транскрибирую (mlx-community/whisper-large-v3-turbo) + диаризую параллельно ~ 15-20 мин для часового звонка
 [14:03:23] работа: прошло 1m 0s
 [14:04:23] работа: прошло 2m 0s

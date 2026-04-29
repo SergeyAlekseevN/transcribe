@@ -59,7 +59,7 @@ if [ -z "${TRANSCRIBE_CALLED_BY_INSTALLER:-}" ]; then
 Setup done.
 
 Next steps:
-  1. Get HuggingFace token (тип Read): https://huggingface.co/settings/tokens
+  1. Get HuggingFace token (type: Read): https://huggingface.co/settings/tokens
   2. Accept the license:
      - https://huggingface.co/pyannote/speaker-diarization-community-1
   3. Add to ~/.zshrc:

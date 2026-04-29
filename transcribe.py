@@ -28,14 +28,13 @@ from pathlib import Path
 
 # Цвет только когда stdout — реальный терминал. В pipe/файл уходит чистый текст.
 if sys.stdout.isatty():
-    _C_OK   = "\033[32m"
-    _C_RUN  = "\033[33m"
-    _C_WARN = "\033[33m"
-    _C_ERR  = "\033[31m"
-    _C_DIM  = "\033[2m"
-    _C_END  = "\033[0m"
+    _C_OK  = "\033[32m"
+    _C_RUN = "\033[33m"
+    _C_ERR = "\033[31m"
+    _C_DIM = "\033[2m"
+    _C_END = "\033[0m"
 else:
-    _C_OK = _C_RUN = _C_WARN = _C_ERR = _C_DIM = _C_END = ""
+    _C_OK = _C_RUN = _C_ERR = _C_DIM = _C_END = ""
 
 
 def _ts() -> str:
@@ -54,27 +53,19 @@ def ok(msg: str) -> None:
     print(f"{_C_OK}[ok]{_C_END} {_C_DIM}{_ts()}{_C_END} {msg}", flush=True)
 
 
-def warn(msg: str) -> None:
-    print(f"{_C_WARN}[warn]{_C_END} {_C_DIM}{_ts()}{_C_END} {msg}", flush=True)
-
-
 def err(msg: str) -> None:
     print(f"{_C_ERR}[err]{_C_END} {msg}", file=sys.stderr, flush=True)
 
 
 def _fmt_elapsed(seconds: float) -> str:
-    secs = int(seconds)
+    secs = max(0, int(seconds))
     h, rest = divmod(secs, 3600)
     m, s = divmod(rest, 60)
     return f"{h}h {m}m {s}s" if h else f"{m}m {s}s"
 
 
 class _Heartbeat:
-    """Печатает 'ещё работает, прошло Nm Ns' каждые interval секунд.
-
-    Нужен чтобы пользователь не думал что процесс завис на 15-минутной диаризации.
-    Daemon-поток: умрёт вместе с интерпретатором, join с timeout на выходе.
-    """
+    """Печатает 'прошло Nm Ns' каждые interval секунд, чтоб не казалось что процесс завис."""
     def __init__(self, label: str, interval: float = 60.0):
         self.label = label
         self.interval = interval
@@ -83,7 +74,8 @@ class _Heartbeat:
         self._start = 0.0
 
     def __enter__(self) -> "_Heartbeat":
-        self._start = time.time()
+        # monotonic — чтобы NTP-коррекция или сон ноута не давали отрицательный elapsed.
+        self._start = time.monotonic()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
         return self
@@ -95,7 +87,7 @@ class _Heartbeat:
 
     def _loop(self) -> None:
         while not self._stop.wait(self.interval):
-            log(f"{_C_DIM}{self.label}: прошло {_fmt_elapsed(time.time() - self._start)}{_C_END}")
+            log(f"{self.label}: прошло {_fmt_elapsed(time.monotonic() - self._start)}")
 
 
 class _AuthError(Exception):
@@ -125,35 +117,36 @@ def transcribe(audio_path: Path, model: str, language: str) -> dict:
 
 def diarize(audio_path: Path, hf_token: str, min_speakers, max_speakers) -> list:
     from pyannote.audio import Pipeline
+    from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError, HfHubHTTPError
     import torch
 
+    # Перевод scary HF-tracebacks на человеческий — типизированно, не подстрокой.
+    # GatedRepoError наследует HfHubHTTPError, поэтому идёт первым.
     try:
         pipeline = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-community-1",
             token=hf_token,
         )
-    except Exception as e:
-        # Перевод scary HF-tracebacks на человеческий. Не-dev пользователю
-        # нужно знать что починить, а не смотреть стену из 30 строк traceback.
-        msg = str(e).lower()
-        if "401" in msg or "unauthorized" in msg or ("invalid" in msg and "token" in msg):
+    except GatedRepoError as e:
+        raise _AuthError(
+            "HuggingFace вернул 403 — не принята лицензия pyannote.\n"
+            "  Прими: https://huggingface.co/pyannote/speaker-diarization-community-1\n"
+            "  (кнопка 'Agree and access repository' вверху страницы)"
+        ) from e
+    except RepositoryNotFoundError as e:
+        raise _AuthError(
+            "Модель pyannote/speaker-diarization-community-1 недоступна.\n"
+            "  Чаще всего это значит что токен валиден, но лицензия не принята:\n"
+            "  https://huggingface.co/pyannote/speaker-diarization-community-1"
+        ) from e
+    except HfHubHTTPError as e:
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        if status == 401:
             raise _AuthError(
                 "HuggingFace отклонил токен (401).\n"
                 "  - Проверь что токен на месте: cat ~/.transcribe/.env\n"
                 "  - Если запускаешь руками: echo $HF_TOKEN\n"
                 "  - Создать новый (тип Read): https://huggingface.co/settings/tokens"
-            ) from e
-        if "403" in msg or "gated" in msg or "forbidden" in msg or "agree" in msg:
-            raise _AuthError(
-                "HuggingFace вернул 403 — скорее всего не принята лицензия pyannote.\n"
-                "  Прими: https://huggingface.co/pyannote/speaker-diarization-community-1\n"
-                "  (кнопка 'Agree and access repository' вверху страницы)"
-            ) from e
-        if "404" in msg or "not found" in msg or "repository" in msg:
-            raise _AuthError(
-                "Модель pyannote/speaker-diarization-community-1 недоступна.\n"
-                "  Чаще всего это значит что токен валиден, но лицензия не принята:\n"
-                "  https://huggingface.co/pyannote/speaker-diarization-community-1"
             ) from e
         raise
     if torch.backends.mps.is_available():
@@ -259,22 +252,24 @@ def main() -> int:
     wav_path = output_dir / f"{base}.wav"
     if not wav_path.exists() or wav_path.stat().st_size == 0:
         run(f"извлекаю аудио → {wav_path.name}")
+        t_extract = time.monotonic()
         extract_audio(input_path, wav_path)
+        ok(f"аудио готово за {_fmt_elapsed(time.monotonic()-t_extract)}")
     else:
         ok(f"переиспользую существующий WAV: {wav_path.name}")
 
-    t0 = time.time()
+    t0 = time.monotonic()
     try:
         if args.sequential:
             run(f"транскрибирую ({args.model}) ~ 5-7 мин для часового звонка")
             with _Heartbeat("транскрипция"):
                 whisper_result = transcribe(wav_path, args.model, args.language)
-            ok(f"транскрипция готова за {_fmt_elapsed(time.time()-t0)}")
-            t1 = time.time()
+            ok(f"транскрипция готова за {_fmt_elapsed(time.monotonic()-t0)}")
+            t1 = time.monotonic()
             run("диаризую (определяю спикеров) ~ 12-18 мин для часового звонка")
             with _Heartbeat("диаризация"):
                 diar_segments = diarize(wav_path, hf_token, args.min_speakers, args.max_speakers)
-            ok(f"диаризация готова за {_fmt_elapsed(time.time()-t1)}")
+            ok(f"диаризация готова за {_fmt_elapsed(time.monotonic()-t1)}")
         else:
             run(f"транскрибирую ({args.model}) + диаризую параллельно ~ 15-20 мин для часового звонка")
             with _Heartbeat("работа"):
@@ -283,10 +278,10 @@ def main() -> int:
                     df = ex.submit(diarize, wav_path, hf_token, args.min_speakers, args.max_speakers)
                     whisper_result = tf.result()
                     diar_segments = df.result()
-            ok(f"обе фазы готовы за {_fmt_elapsed(time.time()-t0)}")
+            ok(f"обе фазы готовы за {_fmt_elapsed(time.monotonic()-t0)}")
     except _AuthError as e:
-        # ThreadPoolExecutor оборачивает исключения, но из-за `from e`
-        # сообщение остаётся читаемым. Печатаем human-readable текст и выходим.
+        # future.result() пробрасывает оригинальное _AuthError из воркера —
+        # ThreadPoolExecutor сохраняет тип, не оборачивает.
         err(str(e))
         return 1
 
