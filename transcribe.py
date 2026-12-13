@@ -5,6 +5,7 @@
   ./transcribe --doctor
   ./transcribe --profiles --help
   ./transcribe --review
+  ./transcribe --identify transcripts --dry-run
   ./transcribe meeting.mp4
   ./transcribe --name-speakers transcripts/meeting.json
   ./transcribe --name-speakers transcripts/meeting.json --speaker Анна --speaker Иван
@@ -229,6 +230,10 @@ def write_txt(segments: list, path: Path) -> None:
 def main() -> int:
     # Separate parsers prevent audio options from being silently ignored.
     try:
+        if sys.argv[1:2] == ["--identify"]:
+            from profiles import archive
+            models.configure_cache()
+            return archive.identify(sys.argv[2:], extract_audio, publish)
         if sys.argv[1:2] == ["--review"]:
             argparse.ArgumentParser(prog="transcribe --review", description="Подтвердить имена из очереди").parse_args(sys.argv[2:])
             from profiles import review

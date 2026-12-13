@@ -47,6 +47,7 @@ esac""")
             shutil.copy2(ROOT / name, self.origin)
         (self.origin / "transcribe.py").write_text("# fixture\n")
         self.commit()
+        self.run_cmd("git", "-C", self.origin, "tag", "v1.0.0")
 
     def script(self, name, body):
         path = self.bin / name

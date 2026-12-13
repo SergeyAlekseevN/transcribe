@@ -30,7 +30,7 @@ if [ "${1:-}" = "--update" ]; then
     exit 1
   fi
   echo "[..] обновляю transcribe в $DIR..."
-  git -C "$DIR" fetch origin main
+  git -C "$DIR" fetch --no-tags origin main
   git -C "$DIR" merge-base --is-ancestor HEAD FETCH_HEAD || {
     echo "[err] История разошлась с main. Локальные коммиты сохранены." >&2
     exit 1
