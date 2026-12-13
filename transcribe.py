@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """
-Fast local transcription + diarization for Mac (Apple Silicon).
+Локальная расшифровка аудио и видео с временными метками и спикерами.
 
-Pipeline:
-  1. ffmpeg: input -> 16kHz mono WAV
-  2. Parallel: mlx-whisper (transcription) + pyannote (diarization)
-  3. Merge segments by time overlap -> speaker-labeled output
+  ./transcribe meeting.mp4
+  ./transcribe --batch zoom ~/Recordings/Zoom --dry-run
+  ./transcribe --batch memos ~/Recordings/Memos --no-diarization
 
-Usage:
-  transcribe.py path/to/zoom.mp4 [options]
-
-Env:
-  HF_TOKEN — HuggingFace token with access to pyannote/speaker-diarization-community-1
+GigaAM Multilingual v2 по умолчанию. Для первой загрузки pyannote нужен
+HF_TOKEN с доступом к pyannote/speaker-diarization-community-1.
 """
 
 import argparse
@@ -20,10 +16,14 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import models
+from batch import Recording, run_batch
 
 
 # Цвет только когда stdout — реальный терминал. В pipe/файл уходит чистый текст.
@@ -96,7 +96,7 @@ class _AuthError(Exception):
 
 def extract_audio(input_path: Path, output_path: Path) -> None:
     cmd = [
-        "ffmpeg", "-y", "-i", str(input_path),
+        "ffmpeg", "-nostdin", "-n", "-i", str(input_path),
         "-ac", "1", "-ar", "16000", "-vn",
         "-loglevel", "error",
         str(output_path),
@@ -105,28 +105,22 @@ def extract_audio(input_path: Path, output_path: Path) -> None:
 
 
 def transcribe(audio_path: Path, model: str, language: str) -> dict:
+    if model == models.GIGAAM:
+        return models.gigaam_segments(audio_path, language)
     import mlx_whisper
     return mlx_whisper.transcribe(
         str(audio_path),
         path_or_hf_repo=model,
-        language=language,
+        language=None if language == "auto" else language,
         word_timestamps=False,
         verbose=False,
     )
 
 
-def diarize(audio_path: Path, hf_token: str, min_speakers, max_speakers) -> list:
-    from pyannote.audio import Pipeline
+def diarize(audio_path: Path, min_speakers, max_speakers) -> list:
     from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError, HfHubHTTPError
-    import torch
-
-    # Перевод scary HF-tracebacks на человеческий — типизированно, не подстрокой.
-    # GatedRepoError наследует HfHubHTTPError, поэтому идёт первым.
     try:
-        pipeline = Pipeline.from_pretrained(
-            "pyannote/speaker-diarization-community-1",
-            token=hf_token,
-        )
+        return models.speaker_turns(audio_path, min_speakers, max_speakers)
     except GatedRepoError as e:
         raise _AuthError(
             "HuggingFace вернул 403 — не принята лицензия pyannote.\n"
@@ -134,6 +128,8 @@ def diarize(audio_path: Path, hf_token: str, min_speakers, max_speakers) -> list
             "  (кнопка 'Agree and access repository' вверху страницы)"
         ) from e
     except RepositoryNotFoundError as e:
+        if getattr(getattr(e, "response", None), "status_code", None) == 401:
+            raise _AuthError("HuggingFace отклонил токен (401). Проверь HF_TOKEN.") from e
         raise _AuthError(
             "Модель pyannote/speaker-diarization-community-1 недоступна.\n"
             "  Чаще всего это значит что токен валиден, но лицензия не принята:\n"
@@ -144,48 +140,52 @@ def diarize(audio_path: Path, hf_token: str, min_speakers, max_speakers) -> list
         if status == 401:
             raise _AuthError(
                 "HuggingFace отклонил токен (401).\n"
-                "  - Проверь что токен на месте: cat ~/.transcribe/.env\n"
-                "  - Если запускаешь руками: echo $HF_TOKEN\n"
+                "  - Проверь наличие HF_TOKEN по инструкции в README, не выводя его значение.\n"
                 "  - Создать новый (тип Read): https://huggingface.co/settings/tokens"
             ) from e
         raise
-    if torch.backends.mps.is_available():
-        pipeline.to(torch.device("mps"))
-
-    kwargs = {}
-    if min_speakers is not None:
-        kwargs["min_speakers"] = min_speakers
-    if max_speakers is not None:
-        kwargs["max_speakers"] = max_speakers
-
-    diarization = pipeline(str(audio_path), **kwargs)
-    annotation = getattr(diarization, "speaker_diarization", diarization)
-    return [(turn.start, turn.end, spk)
-            for turn, _, spk in annotation.itertracks(yield_label=True)]
 
 
-def assign_speakers(whisper_segments: list, diar_segments: list) -> list:
+def speaker_at(s, e, turns):
+    best, best_overlap = "UNKNOWN", 0.0
+    for ds, de, spk in turns:
+        overlap = min(e, de) - max(s, ds)
+        if overlap > best_overlap:
+            best, best_overlap = spk, overlap
+    return best
+
+
+def assign_speakers(segments: list, turns: list | None) -> list:
     out = []
-    for seg in whisper_segments:
+    for seg in segments:
         s, e = seg["start"], seg["end"]
-        best, best_overlap = "UNKNOWN", 0.0
-        for ds, de, spk in diar_segments:
-            overlap = max(0.0, min(e, de) - max(s, ds))
-            if overlap > best_overlap:
-                best, best_overlap = spk, overlap
-        out.append({
-            "start": s, "end": e,
-            "text": seg["text"].strip(),
-            "speaker": best,
-        })
+        speaker = speaker_at(s, e, turns) if turns is not None else None
+        words = seg.get("words") or []
+        # Split a long GigaAM phrase if the voice changes within it.
+        chunks = []
+        if turns and words:
+            for word in words:
+                label = speaker_at(word["start"], word["end"], turns)
+                if label == "UNKNOWN":
+                    label = chunks[-1]["speaker"] if chunks else speaker
+                if chunks and chunks[-1]["speaker"] == label:
+                    chunks[-1]["end"] = word["end"]
+                    chunks[-1]["text"] += " " + word["text"].strip()
+                else:
+                    chunks.append(dict(word, speaker=label))
+        if len(chunks) > 1:
+            out.extend(chunks)
+        else:
+            out.append({"start": s, "end": e, "text": seg["text"].strip(),
+                        "speaker": chunks[0]["speaker"] if chunks else speaker})
     return out
 
 
 def fmt_srt_time(t: float) -> str:
-    h = int(t // 3600)
-    m = int((t % 3600) // 60)
-    s = t % 60
-    return f"{h:02d}:{m:02d}:{s:06.3f}".replace(".", ",")
+    minutes, ms = divmod(round(t * 1000), 60_000)
+    h, m = divmod(minutes, 60)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
 def write_srt(segments: list, path: Path) -> None:
@@ -193,13 +193,17 @@ def write_srt(segments: list, path: Path) -> None:
         for i, seg in enumerate(segments, 1):
             f.write(f"{i}\n")
             f.write(f"{fmt_srt_time(seg['start'])} --> {fmt_srt_time(seg['end'])}\n")
-            f.write(f"[{seg['speaker']}] {seg['text']}\n\n")
+            label = f"[{seg['speaker']}] " if seg["speaker"] else ""
+            f.write(f"{label}{seg['text']}\n\n")
 
 
 def write_txt(segments: list, path: Path) -> None:
     with path.open("w", encoding="utf-8") as f:
         prev = None
         for seg in segments:
+            if seg["speaker"] is None:
+                f.write(seg["text"] + "\n")
+                continue
             if seg["speaker"] != prev:
                 if prev is not None:
                     f.write("\n\n")
@@ -213,97 +217,140 @@ def write_txt(segments: list, path: Path) -> None:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("input", type=Path, help="Audio or video file (.mp4, .m4a, .wav, ...)")
+    p.add_argument("input", type=Path, help="Файл аудио или видео, для --batch укажи каталог")
     p.add_argument("-o", "--output-dir", type=Path, default=None,
-                   help="Where to save outputs (default: <input_dir>/transcripts)")
-    p.add_argument("-l", "--language", default="ru")
-    p.add_argument("-m", "--model", default="mlx-community/whisper-large-v3-turbo",
-                   help="mlx-whisper model (default: large-v3-turbo)")
-    p.add_argument("--precise", action="store_true",
-                   help="Use large-v3 instead of turbo (slower, marginally better)")
-    p.add_argument("--min-speakers", type=int)
-    p.add_argument("--max-speakers", type=int)
-    p.add_argument("--keep-wav", action="store_true", help="Don't delete intermediate WAV")
+                   help="Папка для одной записи. По умолчанию transcripts рядом с файлом")
+    p.add_argument("-l", "--language", default="ru", help="Язык речи, по умолчанию ru. Для автоопределения укажи auto")
+    model_choice = p.add_mutually_exclusive_group()
+    model_choice.add_argument("--whisper", action="store_true", help="Использовать MLX Whisper large-v3-turbo")
+    model_choice.add_argument("-m", "--model", help="Свой путь или идентификатор модели MLX Whisper")
+    model_choice.add_argument("--precise", action="store_true", help="Использовать MLX Whisper large-v3")
+    p.add_argument("--no-diarization", action="store_true", help="Только текст и время, без pyannote и HF_TOKEN")
+    p.add_argument("--min-speakers", type=int, help="Нижняя граница числа спикеров")
+    p.add_argument("--max-speakers", type=int, help="Верхняя граница числа спикеров")
+    p.add_argument("--keep-wav", action="store_true", help="Также сохранить подготовленный WAV")
     p.add_argument("--sequential", action="store_true",
-                   help="Run transcription and diarization one after another (safer if RAM is tight)")
+                   help="Выполнять распознавание и диаризацию по очереди")
+    p.add_argument("--batch", choices=("zoom", "memos"),
+                   help="Один проход по папкам Zoom или Диктофона")
+    p.add_argument("--dry-run", action="store_true", help="Показать очередь без записи и загрузки моделей")
+    p.add_argument("--stable-age", type=int, help="Возраст готовой записи в секундах (по умолчанию 300)")
     args = p.parse_args()
-
-    hf_token = os.environ.get("HF_TOKEN")
-    if not hf_token:
-        err("HF_TOKEN не установлен. Создай токен: https://huggingface.co/settings/tokens")
-        return 1
-
-    if shutil.which("ffmpeg") is None:
-        err("ffmpeg не найден. Поставь: brew install ffmpeg")
-        return 1
-
-    input_path = args.input.resolve()
-    if not input_path.exists():
-        err(f"файл не найден: {input_path}")
-        return 1
-
+    if args.batch and args.output_dir:
+        p.error("-o доступен для отдельного файла")
+    if not args.batch and (args.dry_run or args.stable_age is not None):
+        p.error("--dry-run и --stable-age требуют --batch")
+    if args.stable_age is None:
+        args.stable_age = 300
+    if args.stable_age < 0:
+        p.error("--stable-age должен быть неотрицательным")
+    if args.no_diarization and (args.min_speakers is not None or args.max_speakers is not None):
+        p.error("Число спикеров неприменимо с --no-diarization")
+    if (args.batch == "zoom" and not args.no_diarization
+            and args.min_speakers is None and args.max_speakers is None):
+        args.min_speakers, args.max_speakers = 2, 3
+    if args.batch == "memos":
+        args.sequential = True
+    if any(n is not None and n < 1 for n in (args.min_speakers, args.max_speakers)):
+        p.error("Количество спикеров должно быть положительным")
+    if args.min_speakers and args.max_speakers and args.min_speakers > args.max_speakers:
+        p.error("--min-speakers больше --max-speakers")
     if args.precise:
-        args.model = "mlx-community/whisper-large-v3-mlx"
+        args.model = models.PRECISE
+    elif args.whisper:
+        args.model = models.WHISPER
+    elif not args.model:
+        args.model = models.GIGAAM
+    models.configure_cache()
 
-    output_dir = (args.output_dir or input_path.parent / "transcripts").resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
-    base = input_path.stem
-
-    wav_path = output_dir / f"{base}.wav"
-    if not wav_path.exists() or wav_path.stat().st_size == 0:
-        run(f"извлекаю аудио → {wav_path.name}")
-        t_extract = time.monotonic()
-        extract_audio(input_path, wav_path)
-        ok(f"аудио готово за {_fmt_elapsed(time.monotonic()-t_extract)}")
-    else:
-        ok(f"переиспользую существующий WAV: {wav_path.name}")
-
-    t0 = time.monotonic()
     try:
-        if args.sequential:
-            run(f"транскрибирую ({args.model}) ~ 5-7 мин для часового звонка")
-            with _Heartbeat("транскрипция"):
-                whisper_result = transcribe(wav_path, args.model, args.language)
-            ok(f"транскрипция готова за {_fmt_elapsed(time.monotonic()-t0)}")
-            t1 = time.monotonic()
-            run("диаризую (определяю спикеров) ~ 12-18 мин для часового звонка")
-            with _Heartbeat("диаризация"):
-                diar_segments = diarize(wav_path, hf_token, args.min_speakers, args.max_speakers)
-            ok(f"диаризация готова за {_fmt_elapsed(time.monotonic()-t1)}")
-        else:
-            run(f"транскрибирую ({args.model}) + диаризую параллельно ~ 15-20 мин для часового звонка")
-            with _Heartbeat("работа"):
-                with ThreadPoolExecutor(max_workers=2) as ex:
-                    tf = ex.submit(transcribe, wav_path, args.model, args.language)
-                    df = ex.submit(diarize, wav_path, hf_token, args.min_speakers, args.max_speakers)
-                    whisper_result = tf.result()
-                    diar_segments = df.result()
-            ok(f"обе фазы готовы за {_fmt_elapsed(time.monotonic()-t0)}")
-    except _AuthError as e:
-        # future.result() пробрасывает оригинальное _AuthError из воркера —
-        # ThreadPoolExecutor сохраняет тип, не оборачивает.
-        err(str(e))
+        source = args.input.expanduser().resolve()
+        if args.batch:
+            return run_batch(source, args, process)
+        if not source.is_file():
+            raise FileNotFoundError(f"Файл не найден: {source}")
+        output = (args.output_dir or source.parent / "transcripts").expanduser().resolve()
+        process(Recording(source, output, output), args)
+        return 0
+    except (OSError, ValueError, ImportError, subprocess.CalledProcessError, _AuthError, RuntimeError) as exc:
+        err(str(exc))
         return 1
+
+
+def process(item: Recording, args) -> None:
+    item.check_available(args.keep_wav)
+    hf_token = os.environ.get("HF_TOKEN")
+    if not args.no_diarization and not hf_token and not models.local_snapshot(models.PYANNOTE):
+        raise _AuthError("HF_TOKEN не установлен. Создай токен: https://huggingface.co/settings/tokens")
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError("ffmpeg не найден. Поставь: brew install ffmpeg")
+
+    before = item.fingerprint()
+    item.output.mkdir(parents=True, exist_ok=True)
+    # Use a private directory on the destination volume. Never reuse a user's WAV.
+    with tempfile.TemporaryDirectory(dir=item.output, prefix=".transcribe-") as tmp:
+        stage = Path(tmp)
+        wav_path = stage / "audio.wav"
+        run(f"извлекаю аудио → {item.source.name}")
+        t_extract = time.monotonic()
+        extract_audio(item.source, wav_path)
+        ok(f"аудио готово за {_fmt_elapsed(time.monotonic()-t_extract)}")
+        merged = recognize(wav_path, args)
+        write_srt(merged, stage / "audio.srt")
+        write_txt(merged, stage / "audio.txt")
+        with (stage / "audio.json").open("w", encoding="utf-8") as f:
+            json.dump({"segments": merged, "language": args.language, "model": args.model,
+                       "diarization": not args.no_diarization,
+                       "source": before, "speakers": [args.min_speakers, args.max_speakers]},
+                      f, ensure_ascii=False, indent=2)
+        if item.fingerprint() != before:
+            raise RuntimeError("Запись изменилась во время обработки. Повтори запуск позже.")
+        # link fails on collisions, including a simultaneous run. Roll back only our links.
+        published = []
+        try:
+            for ext in item.extensions(args.keep_wav):
+                src, dest = stage / ("audio" + ext), item.target(ext)
+                os.link(src, dest)
+                published.append((src, dest))
+        except BaseException:
+            for src, dest in published:
+                if dest.exists() and dest.samefile(src):
+                    dest.unlink()
+            raise
+
+    speakers = sorted({s["speaker"] for s in merged if s["speaker"]})
+    ok("готово" + (f". спикеры: {', '.join(speakers)}" if speakers else ""))
+    log("вывод:\n  " + "\n  ".join(str(dest) for _, dest in published))
+
+
+def recognize(wav_path, args):
+    t0 = time.monotonic()
+    if args.no_diarization:
+        run(f"транскрибирую ({args.model})")
+        with _Heartbeat("транскрипция"):
+            return assign_speakers(transcribe(wav_path, args.model, args.language)["segments"], None)
+    if args.sequential:
+        run(f"транскрибирую ({args.model})")
+        with _Heartbeat("транскрипция"):
+            whisper_result = transcribe(wav_path, args.model, args.language)
+        ok(f"транскрипция готова за {_fmt_elapsed(time.monotonic()-t0)}")
+        t1 = time.monotonic()
+        run("диаризую (определяю спикеров)")
+        with _Heartbeat("диаризация"):
+            diar_segments = diarize(wav_path, args.min_speakers, args.max_speakers)
+        ok(f"диаризация готова за {_fmt_elapsed(time.monotonic()-t1)}")
+    else:
+        run(f"транскрибирую ({args.model}) + диаризую параллельно")
+        with _Heartbeat("работа"):
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                tf = ex.submit(transcribe, wav_path, args.model, args.language)
+                df = ex.submit(diarize, wav_path, args.min_speakers, args.max_speakers)
+                whisper_result = tf.result()
+                diar_segments = df.result()
+        ok(f"обе фазы готовы за {_fmt_elapsed(time.monotonic()-t0)}")
 
     run(f"склейка: {len(whisper_result['segments'])} текстовых сегментов × {len(diar_segments)} speaker-turns")
-    merged = assign_speakers(whisper_result["segments"], diar_segments)
-
-    srt_path = output_dir / f"{base}.srt"
-    txt_path = output_dir / f"{base}.txt"
-    json_path = output_dir / f"{base}.json"
-    write_srt(merged, srt_path)
-    write_txt(merged, txt_path)
-    with json_path.open("w", encoding="utf-8") as f:
-        json.dump({"segments": merged, "language": args.language, "model": args.model},
-                  f, ensure_ascii=False, indent=2)
-
-    if not args.keep_wav:
-        wav_path.unlink(missing_ok=True)
-
-    speakers = sorted({s["speaker"] for s in merged})
-    ok(f"готово. спикеры: {', '.join(speakers)}")
-    log(f"вывод:\n  {txt_path}\n  {srt_path}\n  {json_path}")
-    return 0
+    return assign_speakers(whisper_result["segments"], diar_segments)
 
 
 if __name__ == "__main__":

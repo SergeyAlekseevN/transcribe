@@ -30,13 +30,16 @@ if [ -z "$PYTHON" ]; then
 fi
 echo "-> using $PYTHON ($("$PYTHON" --version))"
 
-# If an existing venv points at old Python (<3.10), recreate it.
+if [ -L .venv ] || { [ -d .venv ] && [ ! -f .venv/pyvenv.cfg ]; }; then
+  echo "Нужен отдельный каталог .venv в этом проекте. Существующий путь оставлен без изменений." >&2
+  exit 1
+fi
 if [ -d .venv ]; then
   venv_ver="$(./.venv/bin/python -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || echo "0.0")"
   venv_major="${venv_ver%.*}"; venv_minor="${venv_ver#*.}"
   if [ "$venv_major" -lt 3 ] || [ "$venv_minor" -lt 10 ]; then
-    echo "-> existing venv has Python $venv_ver, recreating with $PYTHON..."
-    rm -rf .venv
+    echo "Python $venv_ver в .venv не подходит. Проверь окружение и перенеси его перед повторным запуском." >&2
+    exit 1
   fi
 fi
 
@@ -56,16 +59,11 @@ if [ -z "${TRANSCRIBE_CALLED_BY_INSTALLER:-}" ]; then
   cat <<'EOF'
 
 ----------------------------------------------------------------
-Setup done.
-
-Next steps:
-  1. Get HuggingFace token (type: Read): https://huggingface.co/settings/tokens
-  2. Accept the license:
-     - https://huggingface.co/pyannote/speaker-diarization-community-1
-  3. Add to ~/.zshrc:
-     export HF_TOKEN="hf_..."
-  4. Reload shell, then:
-     ./transcribe ~/Downloads/zoom_call.mp4
+Окружение готово. Для справки выполни ./transcribe --help
+Для одной записи подойдёт ./transcribe ~/Downloads/note.m4a --no-diarization
+Для первой загрузки моделей потребуется место в ~/Models/audio/transcribe.
+Чтобы разделять спикеров, прими условия pyannote и задай HF_TOKEN по README.
+https://huggingface.co/pyannote/speaker-diarization-community-1
 ----------------------------------------------------------------
 EOF
 fi

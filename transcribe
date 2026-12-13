@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
 # Thin wrapper: runs transcribe.py inside the project venv.
 set -euo pipefail
-DIR="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+script="$0"
+while [ -L "$script" ]; do
+  target=$(readlink "$script")
+  case "$target" in
+    /*) script="$target" ;;
+    *) script="$(dirname "$script")/$target" ;;
+  esac
+done
+DIR="$(cd "$(dirname "$script")" && pwd -P)"
 
-# --update: git pull внутри установочной папки, потом выход.
+# Only advance a clean managed installation on main.
 if [ "${1:-}" = "--update" ]; then
-  if [ ! -d "$DIR/.git" ]; then
-    echo "[err] $DIR не git-репозиторий — обновлять нечего." >&2
-    echo "      Перезапусти install.sh заново." >&2
+  if [ ! -f "$DIR/.git/transcribe-managed" ] ||
+     [ "$(cat "$DIR/.git/transcribe-managed")" != "$DIR" ] ||
+     [ "$(git -C "$DIR" branch --show-current)" != main ] ||
+     ! git -C "$DIR" diff --quiet HEAD --; then
+    echo "[err] Обновление доступно только для чистой установки install.sh на main." >&2
     exit 1
   fi
   echo "[..] обновляю transcribe в $DIR..."
-  git -C "$DIR" fetch --depth 1 origin main
-  git -C "$DIR" reset --hard origin/main
-  echo "[..] обновляю Python-зависимости..."
-  "$DIR/.venv/bin/pip" install -U -r "$DIR/requirements.txt"
+  git -C "$DIR" fetch origin main
+  git -C "$DIR" merge-base --is-ancestor HEAD FETCH_HEAD || {
+    echo "[err] История разошлась с main. Локальные коммиты сохранены." >&2
+    exit 1
+  }
+  git -C "$DIR" merge --ff-only --no-overwrite-ignore FETCH_HEAD
+  TRANSCRIBE_CALLED_BY_INSTALLER=1 bash "$DIR/setup.sh"
   echo "[ok] обновление готово."
   exit 0
 fi
@@ -23,6 +36,11 @@ fi
 # прочитает файл в память до exec, self-deletion скрипта безопасен.
 if [ "${1:-}" = "--uninstall" ]; then
   if [ -f "$DIR/uninstall.sh" ]; then
+    export TRANSCRIBE_INSTALL_DIR="$DIR"
+    if [ -L "$0" ]; then
+      TRANSCRIBE_BIN_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+      export TRANSCRIBE_BIN_DIR
+    fi
     exec bash "$DIR/uninstall.sh"
   else
     echo "[err] $DIR/uninstall.sh не найден." >&2
@@ -32,10 +50,22 @@ if [ "${1:-}" = "--uninstall" ]; then
   fi
 fi
 
-# Подхватываем HF_TOKEN из ~/.transcribe/.env (если он там есть)
-if [ -z "${HF_TOKEN:-}" ] && [ -f "$DIR/.env" ]; then
-  # shellcheck disable=SC1091
-  source "$DIR/.env"
+if [ ! -x "$DIR/.venv/bin/python" ]; then
+  case " $* " in
+    *" --help "*|*" -h "*|*" --dry-run "*) exec python3 -B "$DIR/transcribe.py" "$@" ;;
+  esac
+  echo "[err] В проекте нет окружения. Выполни ./setup.sh в $DIR." >&2
+  exit 1
 fi
 
-exec "$DIR/.venv/bin/python" "$DIR/transcribe.py" "$@"
+# Read only the token line, without executing shell code from a checkout.
+if [ -z "${HF_TOKEN:-}" ] && [ -f "$DIR/.env" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" =~ ^export[[:space:]]HF_TOKEN=([a-zA-Z0-9_-]+)$ ]]; then
+      export HF_TOKEN="${BASH_REMATCH[1]}"
+      break
+    fi
+  done <"$DIR/.env"
+fi
+
+exec "$DIR/.venv/bin/python" -B "$DIR/transcribe.py" "$@"
