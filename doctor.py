@@ -76,7 +76,7 @@ def main(argv):
         imports += "from pyannote.audio import Pipeline\n"
     checks = [
         probe("FFmpeg", ["ffmpeg", "-version"], "Проверь PATH или выполни brew install ffmpeg."),
-        environment("Основное окружение", PYTHON, 10, imports),
+        environment("Основное окружение", PYTHON, 11, imports),
         weights(models.GIGAAM),
     ]
     if not args.no_diarization:
