@@ -82,13 +82,17 @@ def gigaam_segments(audio_path, language):
 @lru_cache(maxsize=1)
 def nemotron_snapshot():
     path = snapshot(NEMOTRON)
+    verify_nemotron(path)
+    return path
+
+
+def verify_nemotron(path):
     digest = hashlib.sha256()
     with (path / "model.safetensors").open("rb") as f:
         for block in iter(lambda: f.read(1024 * 1024), b""):
             digest.update(block)
     if digest.hexdigest() != NEMOTRON_SHA256:
         raise RuntimeError(f"Контрольная сумма весов Nemotron не совпала. Проверь {path}")
-    return path
 
 
 def nemotron_turns(audio_path):

@@ -63,6 +63,30 @@ jobs:
           "$INSTALL_DIR/.venv/bin/python" -c "import mlx_whisper; print('mlx_whisper', mlx_whisper.__name__)"
           "$INSTALL_DIR/.venv/bin/python" -c "import pyannote.audio; print('pyannote.audio ok')"
 
+      - name: Check offline diagnostics and speaker names without audio
+        env:
+          BIN_DIR: "${{ github.workspace }}/.tmp-bin"
+          TRANSCRIBE_MODELS_DIR: "${{ runner.temp }}/empty-models"
+          HF_HUB_OFFLINE: "1"
+        run: |
+          cd "$RUNNER_TEMP"
+          status=0
+          "$BIN_DIR/transcribe" --doctor > doctor.txt || status=$?
+          cat doctor.txt
+          test "$status" = 1
+          grep -F '[ok] FFmpeg' doctor.txt
+          grep -F '[ok] Основное окружение' doctor.txt
+          grep -F '[ok] Окружение Nemotron' doctor.txt
+          grep -F '[err] ai-sage/GigaAM' doctor.txt
+          grep -F '[err] mlx-community/Nemotron' doctor.txt
+          test ! -d "$TRANSCRIBE_MODELS_DIR/hub"
+          echo '{"segments":[{"start":0,"end":1,"speaker":"SPEAKER_01","text":"Привет"}]}' > sample.json
+          "$BIN_DIR/transcribe" --name-speakers sample.json --speaker Анна
+          grep -F 'Анна:' sample.named.txt
+          grep -F '[Анна] Привет' sample.named.srt
+          grep -F '"speaker": "Анна"' sample.named.json
+          grep -F 'SPEAKER_01' sample.json
+
       - name: Test --update subcommand (no-op — already at HEAD)
         env:
           INSTALL_DIR: "${{ github.workspace }}/.tmp-install"

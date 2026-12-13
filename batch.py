@@ -15,9 +15,10 @@ class Recording:
     source: Path
     output: Path
     log_dir: Path
+    result_suffix: str = ""
 
     def target(self, suffix):
-        return self.output / (self.source.stem + suffix)
+        return self.output / (self.source.stem + self.result_suffix + suffix)
 
     def fingerprint(self):
         digest = hashlib.sha256()
