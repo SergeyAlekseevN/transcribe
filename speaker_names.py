@@ -78,6 +78,7 @@ def apply_names(data, values):
     if not names:
         return False
     data["speaker_names"] = names
+    data["speaker_assignments"] = {key: {"name": name, "method": "manual"} for key, name in names.items()}
     for seg in data["segments"]:
         label = seg.get("speaker")
         seg["speaker"] = names.get(label, label)

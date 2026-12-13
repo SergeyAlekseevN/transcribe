@@ -4,6 +4,7 @@
 
   ./transcribe --doctor
   ./transcribe --profiles --help
+  ./transcribe --review
   ./transcribe meeting.mp4
   ./transcribe --name-speakers transcripts/meeting.json
   ./transcribe --name-speakers transcripts/meeting.json --speaker Анна --speaker Иван
@@ -228,6 +229,10 @@ def write_txt(segments: list, path: Path) -> None:
 def main() -> int:
     # Separate parsers prevent audio options from being silently ignored.
     try:
+        if sys.argv[1:2] == ["--review"]:
+            argparse.ArgumentParser(prog="transcribe --review", description="Подтвердить имена из очереди").parse_args(sys.argv[2:])
+            from profiles import review
+            return review.pending(publish)
         if sys.argv[1:2] == ["--profiles"]:
             from profiles import cli
             return cli.main(sys.argv[2:], extract_audio)
@@ -261,6 +266,7 @@ def audio_main() -> int:
     speakers.add_argument("--diarizer", choices=("nemotron", "pyannote"),
                           help="Модель диаризации. По умолчанию nemotron, при указании числа спикеров pyannote")
     speakers.add_argument("--no-diarization", action="store_true", help="Только текст и время, без разделения спикеров")
+    p.add_argument("--no-profiles", action="store_true", help="Не искать совпадения с голосовыми профилями")
     p.add_argument("--min-speakers", type=int, help="Нижняя граница числа спикеров")
     p.add_argument("--max-speakers", type=int, help="Верхняя граница числа спикеров")
     p.add_argument("--keep-wav", action="store_true", help="Также сохранить подготовленный WAV")
@@ -331,11 +337,25 @@ def process(item: Recording, args) -> None:
         t_extract = time.monotonic()
         extract_audio(item.source, wav_path)
         ok(f"аудио готово за {_fmt_elapsed(time.monotonic()-t_extract)}")
-        merged = recognize(wav_path, args)
+        merged, turns = recognize(wav_path, args)
         data = {"segments": merged, "language": args.language, "model": args.model,
                 "diarization": not args.no_diarization, "diarizer": args.diarizer,
                 "source": before, "speakers": [args.min_speakers, args.max_speakers]}
+        if args.keep_wav:
+            data["wav_sha256"] = Recording(wav_path, stage, stage).fingerprint()["sha256"]
         publish(item, stage, data, before, args.keep_wav)
+        if turns and not args.no_profiles and merged:
+            try:
+                from profiles import review, storage
+                if storage.database().exists():
+                    with storage.store() as db:
+                        gallery = storage.gallery(db)
+                    if gallery:
+                        path = item.target(".json")
+                        fingerprint = review.named_item(path).fingerprint()
+                        review.suggest(path, data, fingerprint, wav_path, turns, gallery, publish, args.batch)
+            except (OSError, ValueError, RuntimeError, sqlite3.Error, ImportError, EOFError) as exc:
+                err(f"Расшифровка сохранена. Имена пропущены: {exc}")
 
     speakers = sorted({s["speaker"] for s in merged if s["speaker"]})
     ok("готово" + (f". спикеры: {', '.join(speakers)}" if speakers else ""))
@@ -368,7 +388,7 @@ def recognize(wav_path, args):
     if args.no_diarization:
         run(f"транскрибирую ({args.model})")
         with _Heartbeat("транскрипция"):
-            return assign_speakers(transcribe(wav_path, args.model, args.language)["segments"], None)
+            return assign_speakers(transcribe(wav_path, args.model, args.language)["segments"], None), []
     if args.sequential:
         run(f"транскрибирую ({args.model})")
         with _Heartbeat("транскрипция"):
@@ -390,7 +410,7 @@ def recognize(wav_path, args):
         ok(f"обе фазы готовы за {_fmt_elapsed(time.monotonic()-t0)}")
 
     run(f"склейка: {len(whisper_result['segments'])} текстовых сегментов × {len(diar_segments)} speaker-turns")
-    return assign_speakers(whisper_result["segments"], diar_segments)
+    return assign_speakers(whisper_result["segments"], diar_segments), diar_segments
 
 
 if __name__ == "__main__":
