@@ -3,6 +3,7 @@
 Локальная расшифровка аудио и видео с временными метками и спикерами.
 
   ./transcribe --doctor
+  ./transcribe --profiles --help
   ./transcribe meeting.mp4
   ./transcribe --name-speakers transcripts/meeting.json
   ./transcribe --name-speakers transcripts/meeting.json --speaker Анна --speaker Иван
@@ -19,6 +20,7 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -226,6 +228,9 @@ def write_txt(segments: list, path: Path) -> None:
 def main() -> int:
     # Separate parsers prevent audio options from being silently ignored.
     try:
+        if sys.argv[1:2] == ["--profiles"]:
+            from profiles import cli
+            return cli.main(sys.argv[2:], extract_audio)
         if sys.argv[1:2] == ["--doctor"]:
             import doctor
             return doctor.main(sys.argv[2:])
@@ -233,7 +238,7 @@ def main() -> int:
             import speaker_names
             return speaker_names.main(sys.argv[2:], publish)
         return audio_main()
-    except (OSError, ValueError, ImportError, subprocess.CalledProcessError, _AuthError, RuntimeError) as exc:
+    except (OSError, ValueError, sqlite3.Error, ImportError, subprocess.CalledProcessError, _AuthError, RuntimeError) as exc:
         err(str(exc))
         return 1
     except (EOFError, KeyboardInterrupt):

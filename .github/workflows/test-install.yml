@@ -61,6 +61,8 @@ jobs:
           "$INSTALL_DIR/.venv/bin/python" -m pip check
           "$INSTALL_DIR/.venv/bin/python" -c "import torch, torchaudio, torchcodec"
           "$INSTALL_DIR/.venv/bin/python" -c "import transformers, soundfile, sentencepiece, omegaconf"
+          "$INSTALL_DIR/.venv/bin/python" -B -m unittest discover -s tests -p test_profiles.py
+          TRANSCRIBE_DATA_DIR="$RUNNER_TEMP/test-data" "$BIN_DIR/transcribe" --profiles list
           # venv должен уметь импортнуть mlx_whisper и pyannote.audio
           "$INSTALL_DIR/.venv/bin/python" -c "import mlx_whisper; print('mlx_whisper', mlx_whisper.__name__)"
           "$INSTALL_DIR/.venv/bin/python" -c "import pyannote.audio; print('pyannote.audio ok')"
