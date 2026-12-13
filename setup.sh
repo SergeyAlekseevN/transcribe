@@ -44,7 +44,7 @@ check_environment() {
   fi
 }
 
-check_environment .venv 10
+check_environment .venv 11
 check_environment .venv/nemotron 11
 
 if [ ! -d .venv ]; then

@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      pytorch:
+        patterns: ["torch", "torchaudio", "torchcodec"]
+      pytorch-security:
+        applies-to: security-updates
+        patterns: ["torch", "torchaudio", "torchcodec"]
