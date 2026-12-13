@@ -1,0 +1,42 @@
+class Transcribe < Formula
+  desc "Локальная расшифровка аудио на Apple Silicon"
+  homepage "https://github.com/SergeyAlekseevN/transcribe"
+  url "https://github.com/SergeyAlekseevN/transcribe/archive/refs/tags/v@VERSION@.tar.gz"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on arch: :arm64
+  depends_on :macos
+  depends_on "ffmpeg"
+  depends_on "python@3.12"
+  allow_network_access! :build
+
+  def install
+    libexec.install "transcribe", *Dir["*.py"]
+    libexec.install "profiles" if File.directory?("profiles")
+    (libexec/".homebrew").write version.to_s
+    python = Formula["python@3.12"].opt_bin/"python3.12"
+    [ [".venv", "requirements.txt"], [".venv/nemotron", "requirements-nemotron.txt"] ].each do |path, deps|
+      env = libexec/path
+      system python, "-m", "venv", env
+      system env/"bin/python", "-m", "pip", "--isolated", "install", "--disable-pip-version-check",
+             "--prefer-binary", "-r", buildpath/deps
+      system env/"bin/python", "-m", "pip", "check"
+    end
+    bin.install_symlink libexec/"transcribe"
+  end
+
+  test do
+    assert_equal "transcribe #{version}", shell_output("#{bin}/transcribe --version").strip
+    ENV["TRANSCRIBE_MODELS_DIR"] = testpath/"models"
+    ENV["HF_HUB_OFFLINE"] = "1"
+    output = shell_output("#{bin}/transcribe --doctor", 1)
+    assert_match "[ok] FFmpeg", output
+    assert_match "[ok] Основное окружение", output
+    assert_match "[ok] Окружение Nemotron", output
+    assert_match "[err] ai-sage/GigaAM", output
+    (testpath/"test.json").write '{"segments":[{"start":0,"end":2,"speaker":"SPEAKER_01","text":"Hello"}]}'
+    system bin/"transcribe", "--name-speakers", "test.json", "--speaker", "Anna"
+    assert_match "Anna:", (testpath/"test.named.txt").read
+  end
+end

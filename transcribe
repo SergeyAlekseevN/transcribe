@@ -11,6 +11,14 @@ while [ -L "$script" ]; do
 done
 DIR="$(cd "$(dirname "$script")" && pwd -P)"
 
+if [ -f "$DIR/.homebrew" ]; then
+  export HF_MODULES_CACHE="${HF_MODULES_CACHE:-$HOME/Library/Caches/transcribe/modules}"
+  case "${1:-}" in
+    --update) echo "Для обновления выполни brew upgrade transcribe" >&2; exit 1 ;;
+    --uninstall) echo "Для удаления выполни brew uninstall transcribe" >&2; exit 1 ;;
+  esac
+fi
+
 # Only advance a clean managed installation on main.
 if [ "${1:-}" = "--update" ]; then
   if [ ! -f "$DIR/.git/transcribe-managed" ] ||
