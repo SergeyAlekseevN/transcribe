@@ -12,6 +12,7 @@
 
 ```bash
 ./setup.sh
+./transcribe --version
 ./transcribe --help
 ./transcribe ~/Downloads/meeting.m4a
 ```

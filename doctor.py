@@ -6,6 +6,26 @@ import subprocess
 from pathlib import Path
 
 import models
+from version import VERSION
+
+
+def installation():
+    root = Path(__file__).resolve().parent
+    if (root / ".homebrew").is_file():
+        kind = "Homebrew"
+    elif (root / ".git/transcribe-managed").is_file():
+        kind = "install.sh"
+    else:
+        kind = "рабочая копия"
+    print(f"transcribe {VERSION} · {kind} · {root}")
+    commands = {}
+    for folder in os.get_exec_path():
+        path = Path(folder) / "transcribe"
+        if path.is_file() and os.access(path, os.X_OK):
+            commands.setdefault(path.resolve(), str(path))
+    if len(commands) > 1:
+        print("Несколько команд в PATH, первой запускается " + next(iter(commands.values())))
+        print("Проверь type -a transcribe")
 
 
 PYTHON = Path(__file__).resolve().parent / ".venv/bin/python"
@@ -69,6 +89,7 @@ def main(argv):
                        help="Разделение голосов (по умолчанию nemotron)")
     group.add_argument("--no-diarization", action="store_true", help="Проверить только распознавание речи")
     args = p.parse_args(argv)
+    installation()
     models.configure_cache()
     print(f"Каталог моделей: {models.HUB}", flush=True)
     imports = GIGAAM_IMPORTS
