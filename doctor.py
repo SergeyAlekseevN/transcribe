@@ -106,6 +106,23 @@ def main(argv):
             checks.append(weights(models.NEMOTRON))
         else:
             checks.append(weights(models.PYANNOTE))
+    if not args.no_diarization:
+        from profiles import storage, embeddings
+        import sqlite3
+        try:
+            if storage.database().exists():
+                with storage.store() as db:
+                    if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                        raise ValueError("Повреждена база голосов.")
+                    entries = storage.gallery(db)
+                    print(f"[ok] Профили – {len(entries)}, образцов – {sum(len(v) for _, v in entries.values())}")
+                    if entries:
+                        embeddings.weights()
+                        print("[ok] Локальные веса WeSpeaker")
+            else:
+                print("Голосовые профили не настроены.")
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(f"[!] Имена недоступны – {exc}. Можно использовать --no-profiles.")
     if not all(checks):
         print("Для работы без сети устрани ошибки выше.")
         return 1

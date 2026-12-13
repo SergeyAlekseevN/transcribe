@@ -20,7 +20,7 @@ class DoctorTests(unittest.TestCase):
         for context in [patch.object(models, "HUB", self.root),
                         patch.object(models, "NEMOTRON_SHA256", hashlib.sha256(b"test").hexdigest()),
                         patch.object(models, "snapshot", side_effect=AssertionError("download")),
-                        patch.dict(os.environ, HF_TOKEN="private-fixture")]:
+                        patch.dict(os.environ, HF_TOKEN="private-fixture", TRANSCRIBE_DATA_DIR=str(self.root/"data"))]:
             context.start()
             self.addCleanup(context.stop)
         probe = patch("subprocess.run")

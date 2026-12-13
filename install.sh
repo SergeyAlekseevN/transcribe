@@ -109,7 +109,7 @@ ok "Python 3.11+"
 # 4. Clone or update
 if [ -d "$INSTALL_DIR/.git" ]; then
   run "обновляю существующую установку в $INSTALL_DIR..."
-  git -C "$INSTALL_DIR" fetch origin main
+  git -C "$INSTALL_DIR" fetch --no-tags origin main
   git -C "$INSTALL_DIR" merge-base --is-ancestor HEAD FETCH_HEAD || {
     err "История разошлась с main. Локальные коммиты сохранены."
     exit 1
@@ -122,7 +122,7 @@ else
     exit 1
   fi
   run "клонирую в $INSTALL_DIR..."
-  git clone --branch main --depth 1 "$REPO_URL" "$INSTALL_DIR"
+  git clone --no-tags --branch main --depth 1 "$REPO_URL" "$INSTALL_DIR"
 fi
 (cd "$INSTALL_DIR" && pwd -P) > "$INSTALL_DIR/.git/transcribe-managed"
 ok "код на месте: $INSTALL_DIR"
