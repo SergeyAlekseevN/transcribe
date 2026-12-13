@@ -15,15 +15,28 @@ class Transcribe < Formula
     libexec.install "transcribe", *Dir["*.py"]
     libexec.install "profiles" if File.directory?("profiles")
     (libexec/".homebrew").write version.to_s
+    bin.install_symlink libexec/"transcribe"
     python = Formula["python@3.12"].opt_bin/"python3.12"
-    [ [".venv", "requirements.txt"], [".venv/nemotron", "requirements-nemotron.txt"] ].each do |path, deps|
+    system python, "-m", "venv", buildpath/"builder"
+    %w[requirements.txt requirements-nemotron.txt].each do |deps|
+      libexec.install deps
+      system buildpath/"builder/bin/python", "-m", "pip", "--isolated", "wheel",
+             "--disable-pip-version-check", "--prefer-binary", "--wheel-dir", libexec/"#{deps}.wheels",
+             "-r", libexec/deps
+    end
+  end
+
+  # Wheels contain prelinked extensions (e.g. tiktoken) without Mach-O header padding.
+  # Install them offline after Homebrew has finished relocating the keg.
+  def post_install
+    python = Formula["python@3.12"].opt_bin/"python3.12"
+    { ".venv" => "requirements.txt", ".venv/nemotron" => "requirements-nemotron.txt" }.each do |path, deps|
       env = libexec/path
       system python, "-m", "venv", env
       system env/"bin/python", "-m", "pip", "--isolated", "install", "--disable-pip-version-check",
-             "--prefer-binary", "-r", buildpath/deps
+             "--no-index", "--find-links", libexec/"#{deps}.wheels", "-r", libexec/deps
       system env/"bin/python", "-m", "pip", "check"
     end
-    bin.install_symlink libexec/"transcribe"
   end
 
   test do
