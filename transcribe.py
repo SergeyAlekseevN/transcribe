@@ -29,6 +29,7 @@ from pathlib import Path
 
 import models
 from batch import Recording, run_batch
+from version import VERSION
 
 
 # Цвет только когда stdout — реальный терминал. В pipe/файл уходит чистый текст.
@@ -242,6 +243,7 @@ def main() -> int:
 
 def audio_main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--version", action="version", version=f"transcribe {VERSION}")
     p.add_argument("input", type=Path, help="Файл аудио или видео, для --batch укажи каталог")
     p.add_argument("-o", "--output-dir", type=Path, default=None,
                    help="Папка для одной записи. По умолчанию transcripts рядом с файлом")

@@ -53,7 +53,7 @@ fi
 
 # These commands also work before setup and never need the token from .env.
 case "${1:-}" in
-  --doctor|--name-speakers)
+  --doctor|--name-speakers|--version)
     python="$DIR/.venv/bin/python"
     if [ ! -x "$python" ]; then python=python3; fi
     exec "$python" -B "$DIR/transcribe.py" "$@"

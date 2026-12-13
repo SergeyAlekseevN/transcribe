@@ -54,6 +54,7 @@ jobs:
           test -x "$INSTALL_DIR/.venv/bin/python"
           test -f "$INSTALL_DIR/.env"
           test "$(git -C "$INSTALL_DIR" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+          test "$("$BIN_DIR/transcribe" --version)" = "transcribe $(python3 -B -c 'from version import VERSION; print(VERSION)')"
           "$BIN_DIR/transcribe" --help | grep -F -- '--diarizer'
           "$INSTALL_DIR/.venv/nemotron/bin/python" -I -B -c "from mlx_audio.vad import load"
           "$INSTALL_DIR/.venv/nemotron/bin/python" -m pip check
