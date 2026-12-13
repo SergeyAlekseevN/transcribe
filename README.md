@@ -1,10 +1,14 @@
 # transcribe
 
-Локальная расшифровка аудио и видео на Mac с Apple Silicon. По умолчанию [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) распознаёт речь, а [Nemotron 3 Diarization для MLX](https://huggingface.co/mlx-community/Nemotron-3-Diarization) автоматически различает до восьми голосов. Обе модели доступны без токена. Для записи с известным числом участников можно выбрать pyannote Community-1.
+Локальная расшифровка аудио и видео на Mac с Apple Silicon. Команда создаёт текст с репликами по спикерам, субтитры SRT и JSON с временными метками. Можно обработать один файл или целую папку записей Zoom и Диктофона.
+
+По умолчанию [GigaAM Multilingual v2](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2) распознаёт речь, а [Nemotron 3 Diarization для MLX](https://huggingface.co/mlx-community/Nemotron-3-Diarization) автоматически различает до восьми голосов. Обе модели доступны без токена.
+
+[Изменения и переход с предыдущей версии](CHANGELOG.md) · [Пакетная обработка](#пакетная-обработка) · [Модели](#модели) · [Результаты](#результаты)
 
 ## Быстрый старт из рабочей копии
 
-Нужны Homebrew, Python 3.11 или новее и FFmpeg. При переходе с версии без Nemotron выполни `./setup.sh` ещё раз. Если оба окружения уже настроены, пропусти первую команду.
+Нужны Homebrew и Python 3.11 или новее. Если FFmpeg отсутствует, `setup.sh` установит его через Homebrew. Открой в терминале папку проекта и замени путь к записи на свой.
 
 ```bash
 ./setup.sh
@@ -12,7 +16,9 @@
 ./transcribe ~/Downloads/meeting.m4a
 ```
 
-Скрипт `setup.sh` ставит зависимости из `requirements.txt` в `.venv`, а из `requirements-nemotron.txt` в `.venv/nemotron`. У GigaAM и mlx-audio разные требования к Transformers, поэтому Nemotron работает в отдельном процессе. Если нет FFmpeg, скрипт установит его через Homebrew. Модели загружаются при первом использовании. Для просмотра очереди достаточно Python.
+При первом запуске понадобится интернет для загрузки весов GigaAM и Nemotron, суммарно около 1,8 ГБ. Для примера выше результаты появятся в `~/Downloads/transcripts/` под именами `meeting.txt`, `meeting.srt` и `meeting.json`. Если расшифровка уже существует, укажи новую папку через `-o`.
+
+Выполни `./setup.sh` один раз при установке и повтори после перехода с версии без Nemotron. Скрипт ставит зависимости из `requirements.txt` в `.venv`, а из `requirements-nemotron.txt` в `.venv/nemotron`. У GigaAM и mlx-audio разные требования к Transformers, поэтому Nemotron работает в отдельном процессе. Для просмотра очереди достаточно Python.
 
 У команды `./transcribe` из рабочей копии и команды `transcribe` из PATH могут быть разные версии. Проверь путь через `command -v transcribe`. Примеры на этой странице относятся к текущей рабочей копии.
 
@@ -20,13 +26,15 @@
 
 ## Расшифровка встречи
 
-Для обычной встречи достаточно пути к записи. Для одного голоса можно пропустить диаризацию.
+Выбери команду под свою запись. В примерах ниже `transcribe` запускается из папки проекта.
 
-```bash
-./transcribe ~/Downloads/meeting.mp4
-./transcribe ~/Downloads/note.m4a --no-diarization
-./transcribe ~/Downloads/call.wav --sequential -o ~/Downloads/call-text
-```
+| Задача | Команда |
+| --- | --- |
+| Определить спикеров автоматически | `./transcribe meeting.mp4` |
+| Распознать несколько языков | `./transcribe interview.m4a -l auto` |
+| Записать текст без разделения голосов | `./transcribe note.m4a --no-diarization` |
+| Снизить нагрузку на память | `./transcribe call.wav --sequential` |
+| Сравнить с pyannote, сохранив первый результат | `./transcribe meeting.mp4 --diarizer pyannote -o comparison` |
 
 По умолчанию язык русский (`-l ru`). Для нескольких языков можно выбрать `-l auto`. Метки `SPEAKER_00` и `SPEAKER_01` относятся к одной записи. На коротких репликах и при одновременной речи проверь границы вручную.
 
@@ -38,7 +46,6 @@
 
 ```bash
 ./transcribe ~/Downloads/interview.m4a -l auto --min-speakers 2 --max-speakers 2
-./transcribe ~/Downloads/meeting.mp4 --diarizer pyannote
 ```
 
 ## Пакетная обработка
@@ -102,7 +109,7 @@ FFmpeg извлекает звук во временный WAV. Для длин�
 
 ## Установка команды в PATH
 
-После публикации изменений в `main` их можно будет поставить через установщик. Он берёт файлы из удалённой ветки `main`, даже если запущен из другой локальной ветки.
+Установщик всегда берёт код из удалённой ветки `main`. Если ты читаешь README в другой ветке, для проверки именно этой версии используй [запуск из рабочей копии](#быстрый-старт-из-рабочей-копии).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SergeyAlekseevN/transcribe/main/install.sh | bash
@@ -127,7 +134,7 @@ transcribe --help
 - При нехватке памяти используй `--sequential`. Для расшифровки без спикеров подходит `--no-diarization`.
 - При конфликте имён используй `./transcribe запись.m4a -o новая-папка`. Исходную запись и прежние результаты удалять не нужно.
 
-Код одного файла в [transcribe.py](transcribe.py), обход папок в [batch.py](batch.py), модели в [models.py](models.py). Инструкции для агентов в [AGENTS.md](AGENTS.md). [Проверка установки](.github/workflows/test-install.yml) использует текущую ревизию. Локальные тесты подменяют модели и проверяют установщик в отдельной временной папке.
+Обработку записи см. в [transcribe.py](transcribe.py), обход папок в [batch.py](batch.py), загрузку моделей в [models.py](models.py), запуск MLX в [nemotron.py](nemotron.py). Инструкции для агентов в [AGENTS.md](AGENTS.md). [Проверка установки](.github/workflows/test-install.yml) использует текущую ревизию. Локальные тесты подменяют модели и проверяют установщик в отдельной временной папке.
 
 ```bash
 python3 -B -m unittest discover -s tests -v
