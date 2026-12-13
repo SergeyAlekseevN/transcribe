@@ -89,6 +89,52 @@ esac""")
         self.assertEqual(code.read_text(), "custom")
         self.assertTrue(self.link.is_symlink())
 
+    def test_staged_change_hidden_by_restored_worktree(self):
+        self.install()
+        code = self.dest / "transcribe.py"
+        original = code.read_bytes()
+        code.write_text("only in index\n")
+        self.run_cmd("git", "-C", self.dest, "add", "transcribe.py")
+        code.write_bytes(original)
+        self.run_cmd("git", "-C", self.dest, "diff", "--quiet", "HEAD", "--")
+
+        for cmd in [("bash", ROOT / "install.sh"), (self.link, "--update"),
+                    (self.link, "--uninstall")]:
+            with self.subTest(command=cmd[-1]):
+                self.run_cmd(*cmd, ok=False)
+                self.assertTrue(self.link.is_symlink())
+                self.assertEqual(code.read_bytes(), original)
+                staged = self.run_cmd("git", "-C", self.dest, "show", ":transcribe.py")
+                self.assertEqual(staged, "only in index\n")
+
+    def test_custom_env_preserved(self):
+        self.install()
+        env = self.dest / ".env"
+        for value in ["export HF_TOKEN=hf_fixture\nUSER_NOTE=custom\n",
+                      "USER_NOTE=custom\nexport HF_TOKEN=hf_fixture\n",
+                      "export HF_TOKEN=hf_one\nexport HF_TOKEN=hf_two\n",
+                      "export HF_TOKEN=hf_fixture # custom\n", "USER_NOTE=custom\n", ""]:
+            env.write_text(value)
+            self.run_cmd(self.link, "--uninstall", ok=False)
+            self.assertTrue(self.link.is_symlink())
+            self.assertEqual(env.read_text(), value)
+
+    def test_env_symlink_is_not_installer_owned(self):
+        self.install()
+        env = self.dest / ".env"
+        other = self.home / "config"
+        env.rename(other)
+        env.symlink_to(other)
+        self.run_cmd(self.link, "--uninstall", ok=False)
+        self.assertTrue(env.is_symlink())
+        self.assertTrue(self.link.is_symlink())
+
+    def test_plain_token_allows_uninstall(self):
+        self.install()
+        (self.dest / ".env").write_text("export HF_TOKEN=hf_fixture\n")
+        self.run_cmd(self.link, "--uninstall")
+        self.assertFalse(self.dest.exists())
+
     def test_foreign_link(self):
         self.install()
         self.link.unlink()
@@ -116,3 +162,5 @@ esac""")
         self.script("curl", "exit 42")
         self.install()
         self.assertFalse((self.dest / ".env").exists())
+        self.run_cmd(self.link, "--uninstall")
+        self.assertFalse(self.dest.exists())

@@ -1,5 +1,6 @@
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from test_transcribe import AudioCase
@@ -83,3 +84,39 @@ class BatchTests(AudioCase):
 
     def test_missing_folder(self):
         self.assertNotEqual(self.run_cli(self.root / "missing", "--batch", "zoom", "--dry-run"), 0)
+
+    def test_unreadable_meeting_does_not_stop_zoom(self):
+        self.clip("a/bad.m4a")
+        good = self.clip("b/good.m4a")
+        original = Path.iterdir
+
+        def iterdir(path):
+            if path == self.root / "a":
+                raise PermissionError("denied")
+            return original(path)
+
+        with patch.object(Path, "iterdir", iterdir):
+            self.assertEqual(self.scan(), 1)
+        self.assertEqual(self.extracted, [good])
+        self.assertIn(str(self.root / "a"), self.out.getvalue())
+        self.assertIn("ошибок: 1", self.out.getvalue())
+
+    def test_memos_preview_continues_after_folder_errors(self):
+        self.clip("a/01/audio/first.m4a")
+        self.clip("b/01/audio/second.m4a")
+        good = self.clip("b/02/audio/third.m4a")
+        blocked = {self.root / "a", self.root / "b/01/audio"}
+        original = Path.iterdir
+
+        def iterdir(path):
+            if path in blocked:
+                raise PermissionError("denied")
+            return original(path)
+
+        before = sorted(self.root.rglob("*"))
+        with patch.object(Path, "iterdir", iterdir):
+            self.assertEqual(self.scan("memos", "--dry-run"), 1)
+        self.assertIn(str(good), self.out.getvalue())
+        self.assertIn("ошибок: 2", self.out.getvalue())
+        self.assertFalse(self.extracted)
+        self.assertEqual(sorted(self.root.rglob("*")), before)

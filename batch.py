@@ -1,6 +1,7 @@
 """One-pass discovery and completion checks. No model or scheduler imports."""
 
 import json
+import stat
 import sys
 import time
 from dataclasses import dataclass
@@ -62,42 +63,58 @@ class Recording:
             print(time.strftime("%Y-%m-%d %H:%M:%S"), repr(self.source.name), status, file=f)
 
 
-def directories(path):
-    return sorted(p for p in path.iterdir() if not p.is_symlink() and p.is_dir())
-
-
-def audio_files(path):
-    return sorted(p for p in path.iterdir()
-                  if not p.is_symlink() and p.suffix.lower() == ".m4a" and p.is_file())
-
-
-def discover(root, mode):
+def discover(root, mode, on_error):
     """Zoom: meeting/file. Memos: [date/]recording/audio/file."""
-    if mode == "zoom":
-        for meeting in directories(root):
-            for src in audio_files(meeting):
-                yield Recording(src, meeting / "transcripts", meeting / "transcripts")
-        return
+    def children(folder, matches):
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError as exc:
+            on_error(folder, exc)
+            return
+        for entry in entries:
+            try:
+                # lstat keeps symlinks out and reports inaccessible entries.
+                if matches(entry.lstat().st_mode):
+                    yield entry
+            except OSError as exc:
+                on_error(entry, exc)
 
-    for child in directories(root):
-        # Accept a day directory or its parent. Never follow a symlink to audio.
-        folders = [child] if (child / "audio").is_dir() else directories(child)
+    def audio_files(folder):
+        for entry in children(folder, stat.S_ISREG):
+            if entry.suffix.lower() == ".m4a":
+                yield entry
+
+    for child in children(root, stat.S_ISDIR):
+        if mode == "zoom":
+            for src in audio_files(child):
+                yield Recording(src, child / "transcripts", child / "transcripts")
+            continue
+
+        # Accept either a day directory or its parent.
+        subdirs = list(children(child, stat.S_ISDIR))
+        if child / "audio" in subdirs:
+            folders = [child]
+        else:
+            folders = (p for p in subdirs if p / "audio" in children(p, stat.S_ISDIR))
         for folder in folders:
-            audio = folder / "audio"
-            if not audio.is_symlink() and audio.is_dir():
-                for src in audio_files(audio):
-                    yield Recording(src, folder / "transcript", folder / "logs")
+            for src in audio_files(folder / "audio"):
+                yield Recording(src, folder / "transcript", folder / "logs")
 
 
 def run_batch(root, args, process):
     if not root.is_dir():
         raise NotADirectoryError(f"Нет каталога: {root}")
     counts = dict(done=0, ready=0, skipped=0, deferred=0, errors=0)
-    for item in discover(root, args.batch):
+
+    def scan_error(path, exc):
+        counts["errors"] += 1
+        print(f"Ошибка чтения: {path}: {exc.strerror or exc}", file=sys.stderr)
+
+    for item in discover(root, args.batch, scan_error):
         started = False
         try:
-            stat = item.source.stat()
-            if not stat.st_size or time.time() - stat.st_mtime < args.stable_age:
+            info = item.source.stat()
+            if not info.st_size or time.time() - info.st_mtime < args.stable_age:
                 counts["deferred"] += 1
                 print(f"Отложено: {item.source}")
                 continue

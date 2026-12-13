@@ -62,7 +62,8 @@ if [ -e "$INSTALL_DIR" ]; then
   if [ ! -d "$INSTALL_DIR/.git" ] || [ ! -f "$INSTALL_DIR/transcribe.py" ] ||
      [ "$(git -C "$INSTALL_DIR" remote get-url origin)" != "$REPO_URL" ] ||
      [ "$(git -C "$INSTALL_DIR" branch --show-current)" != main ] ||
-     ! git -C "$INSTALL_DIR" diff --quiet HEAD --; then
+     ! git -C "$INSTALL_DIR" diff --cached --quiet HEAD -- ||
+     ! git -C "$INSTALL_DIR" diff --quiet --; then
     err "Ожидается чистая установка transcribe на main с тем же origin."
     exit 1
   fi

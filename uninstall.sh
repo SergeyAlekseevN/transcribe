@@ -28,11 +28,23 @@ if [ -L "$link" ]; then
 elif [ -e "$link" ]; then
   fail "По пути $link находится другая команда."
 fi
-git -C "$INSTALL_DIR" diff --quiet HEAD -- || fail "Есть локальные правки."
+# A restored working file can hide a different version staged in the index.
+git -C "$INSTALL_DIR" diff --cached --quiet HEAD -- || fail "Есть изменения в индексе Git."
+git -C "$INSTALL_DIR" diff --quiet -- || fail "Есть локальные правки."
 [ "$(git -C "$INSTALL_DIR" branch --show-current)" = main ] &&
   [ "$(git -C "$INSTALL_DIR" rev-parse HEAD)" = "$(git -C "$INSTALL_DIR" rev-parse origin/main)" ] &&
   [ "$(git -C "$INSTALL_DIR" for-each-ref --format='%(refname)' refs/heads refs/stash)" = refs/heads/main ] ||
   fail "Проверь локальные ветки, коммиты и stash."
+env_file="$INSTALL_DIR/.env"
+if [ -L "$env_file" ]; then
+  fail ".env является ссылкой. Проверь её перед удалением."
+elif [ -e "$env_file" ]; then
+  # Only the single export written by install.sh is disposable. Never source or print it.
+  [ -f "$env_file" ] && LC_ALL=C awk '
+    NR != 1 || $0 !~ /^export HF_TOKEN=(hf_[a-zA-Z0-9_-]+|ci-placeholder-not-valid)$/ { exit 1 }
+    END { if (NR != 1) exit 1 }
+  ' "$env_file" || fail "Нестандартный .env. Сохрани свои настройки перед удалением."
+fi
 extra=$(git -C "$INSTALL_DIR" ls-files --others -- . ':(exclude).venv' ':(exclude).env' ':(exclude)__pycache__')
 [ -z "$extra" ] || fail "В каталоге есть дополнительные файлы. Сохрани их перед удалением."
 if [ -L "$link" ]; then rm -f -- "$link"; fi

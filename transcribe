@@ -16,7 +16,8 @@ if [ "${1:-}" = "--update" ]; then
   if [ ! -f "$DIR/.git/transcribe-managed" ] ||
      [ "$(cat "$DIR/.git/transcribe-managed")" != "$DIR" ] ||
      [ "$(git -C "$DIR" branch --show-current)" != main ] ||
-     ! git -C "$DIR" diff --quiet HEAD --; then
+     ! git -C "$DIR" diff --cached --quiet HEAD -- ||
+     ! git -C "$DIR" diff --quiet --; then
     echo "[err] Обновление доступно только для чистой установки install.sh на main." >&2
     exit 1
   fi
