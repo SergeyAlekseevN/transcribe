@@ -1,4 +1,14 @@
 .venv/
+.env
+.env.*
+.tmp-install/
+.tmp-bin/
+.transcribe-managed
+/Диктофон2/
+transcript/
+logs/
+*.log
+.transcribe-*/
 __pycache__/
 *.pyc
 transcripts/
@@ -7,5 +17,4 @@ transcripts/
 *.m4a
 .DS_Store
 
-CLAUDE.md
 TODOS.md

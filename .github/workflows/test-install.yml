@@ -24,11 +24,21 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test current checkout and prepare a local installation source
+        run: |
+          python3 -B -m unittest discover -s tests -v
+          for script in transcribe install.sh setup.sh uninstall.sh; do bash -n "$script"; done
+          git init --bare --initial-branch=main "$RUNNER_TEMP/install-source.git"
+          git -C "$RUNNER_TEMP/install-source.git" fetch "$GITHUB_WORKSPACE" HEAD:refs/heads/main
 
       - name: Run install.sh in CI mode (skips interactive HF wizard)
         env:
           TRANSCRIBE_CI: "1"
-          TRANSCRIBE_REPO_URL: "${{ github.server_url }}/${{ github.repository }}.git"
+          TRANSCRIBE_REPO_URL: "${{ runner.temp }}/install-source.git"
           TRANSCRIBE_INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
           TRANSCRIBE_BIN_DIR: "${{ github.workspace }}/.tmp-bin"
         run: bash install.sh
@@ -39,10 +49,16 @@ jobs:
           BIN_DIR: "${{ github.workspace }}/.tmp-bin"
         run: |
           set -e
-          test -x "$BIN_DIR/transcribe"            && echo "symlink ok"
-          test -L "$BIN_DIR/transcribe"            && echo "is symlink ok"
-          test -x "$INSTALL_DIR/.venv/bin/python"  && echo "venv ok"
-          test -f "$INSTALL_DIR/.env"              && echo ".env ok"
+          test -x "$BIN_DIR/transcribe"
+          test -L "$BIN_DIR/transcribe"
+          test -x "$INSTALL_DIR/.venv/bin/python"
+          test -f "$INSTALL_DIR/.env"
+          test "$(git -C "$INSTALL_DIR" rev-parse HEAD)" = "$(git rev-parse HEAD)"
+          "$BIN_DIR/transcribe" --help | grep -F -- '--diarizer'
+          "$INSTALL_DIR/.venv/nemotron/bin/python" -I -B -c "from mlx_audio.vad import load"
+          "$INSTALL_DIR/.venv/nemotron/bin/python" -m pip check
+          "$INSTALL_DIR/.venv/bin/python" -m pip check
+          "$INSTALL_DIR/.venv/bin/python" -c "import transformers, soundfile, sentencepiece, omegaconf"
           # venv должен уметь импортнуть mlx_whisper и pyannote.audio
           "$INSTALL_DIR/.venv/bin/python" -c "import mlx_whisper; print('mlx_whisper', mlx_whisper.__name__)"
           "$INSTALL_DIR/.venv/bin/python" -c "import pyannote.audio; print('pyannote.audio ok')"
@@ -57,10 +73,7 @@ jobs:
         env:
           TRANSCRIBE_INSTALL_DIR: "${{ github.workspace }}/.tmp-install"
           TRANSCRIBE_BIN_DIR: "${{ github.workspace }}/.tmp-bin"
-        run: |
-          # HF-кеш в CI не существует (модели не скачивали),
-          # поэтому интерактивный prompt про него не сработает.
-          bash uninstall.sh
+        run: bash uninstall.sh
 
       - name: Verify uninstall removed everything
         env:

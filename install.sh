@@ -8,6 +8,8 @@ REPO_URL="${TRANSCRIBE_REPO_URL:-https://github.com/SergeyAlekseevN/transcribe.g
 INSTALL_DIR="${TRANSCRIBE_INSTALL_DIR:-$HOME/.transcribe}"
 BIN_DIR="${TRANSCRIBE_BIN_DIR:-$HOME/.local/bin}"
 ENV_FILE="$INSTALL_DIR/.env"
+# Only pyannote needs a gated model. Its token wizard is opt-in.
+TRANSCRIBE_SKIP_HF="${TRANSCRIBE_SKIP_HF:-1}"
 
 # Цвет только если stdout — терминал
 if [ -t 1 ]; then
@@ -42,6 +44,43 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 ok "Homebrew"
 
+# Check ownership before touching the installation or any command on PATH.
+case "$INSTALL_DIR" in /*) ;; *) err "Нужен абсолютный путь установки"; exit 1 ;; esac
+case "$BIN_DIR" in /*) ;; *) err "Нужен абсолютный путь для команды"; exit 1 ;; esac
+if [ -L "$INSTALL_DIR" ] || [ -L "$ENV_FILE" ]; then
+  err "Каталог установки и .env не должны быть ссылками."
+  exit 1
+fi
+if [ -L "$BIN_DIR/transcribe" ]; then
+  if [ "$(readlink "$BIN_DIR/transcribe")" != "$INSTALL_DIR/transcribe" ]; then
+    err "Ссылка $BIN_DIR/transcribe ведёт в другой каталог."
+    exit 1
+  fi
+elif [ -e "$BIN_DIR/transcribe" ]; then
+  err "Уже существует $BIN_DIR/transcribe. Оставляю без изменений."
+  exit 1
+fi
+if [ -e "$INSTALL_DIR" ]; then
+  if [ ! -d "$INSTALL_DIR/.git" ] || [ ! -f "$INSTALL_DIR/transcribe.py" ] ||
+     [ "$(git -C "$INSTALL_DIR" remote get-url origin)" != "$REPO_URL" ] ||
+     [ "$(git -C "$INSTALL_DIR" branch --show-current)" != main ] ||
+     ! git -C "$INSTALL_DIR" diff --cached --quiet HEAD -- ||
+     ! git -C "$INSTALL_DIR" diff --quiet --; then
+    err "Ожидается чистая установка transcribe на main с тем же origin."
+    exit 1
+  fi
+  if [ ! -f "$INSTALL_DIR/.git/transcribe-managed" ]; then
+    # Only adopt a legacy installation with the original symlink at the default path.
+    if [ "$INSTALL_DIR" != "$HOME/.transcribe" ] || [ ! -L "$BIN_DIR/transcribe" ]; then
+      err "У каталога нет отметки установщика. Выбери новый путь."
+      exit 1
+    fi
+  elif [ "$(cat "$INSTALL_DIR/.git/transcribe-managed")" != "$(cd "$INSTALL_DIR" && pwd -P)" ]; then
+    err "Каталог установки перемещён. Проверь его вручную."
+    exit 1
+  fi
+fi
+
 # 3. ffmpeg
 if ! command -v ffmpeg >/dev/null 2>&1; then
   run "ставлю ffmpeg через brew (минут 1-2)..."
@@ -49,29 +88,33 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
 fi
 ok "ffmpeg"
 
-# 3.5 Python 3.10+. Default macOS CommandLineTools Python — 3.9, pyannote.audio 4.x нужна 3.10+.
+# 3.5 Python 3.11+ for mlx-audio.
 have_modern_python=0
-for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+for candidate in python3.13 python3.12 python3.11 python3; do
   if command -v "$candidate" >/dev/null 2>&1; then
     ver="$("$candidate" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || echo "0.0")"
     major="${ver%.*}"; minor="${ver#*.}"
-    if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ]; then
+    if [ "$major" -ge 3 ] && [ "$minor" -ge 11 ]; then
       have_modern_python=1
       break
     fi
   fi
 done
 if [ "$have_modern_python" = "0" ]; then
-  run "Python 3.10+ не найден, ставлю python@3.12 через brew..."
+  run "Python 3.11+ не найден, ставлю python@3.12 через brew..."
   brew install python@3.12
 fi
-ok "Python 3.10+"
+ok "Python 3.11+"
 
 # 4. Clone or update
 if [ -d "$INSTALL_DIR/.git" ]; then
   run "обновляю существующую установку в $INSTALL_DIR..."
-  git -C "$INSTALL_DIR" fetch --depth 1 origin main
-  git -C "$INSTALL_DIR" reset --hard origin/main
+  git -C "$INSTALL_DIR" fetch origin main
+  git -C "$INSTALL_DIR" merge-base --is-ancestor HEAD FETCH_HEAD || {
+    err "История разошлась с main. Локальные коммиты сохранены."
+    exit 1
+  }
+  git -C "$INSTALL_DIR" merge --ff-only --no-overwrite-ignore FETCH_HEAD
 else
   if [ -e "$INSTALL_DIR" ]; then
     err "$INSTALL_DIR существует, но это не git-репозиторий."
@@ -79,8 +122,9 @@ else
     exit 1
   fi
   run "клонирую в $INSTALL_DIR..."
-  git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+  git clone --branch main --depth 1 "$REPO_URL" "$INSTALL_DIR"
 fi
+(cd "$INSTALL_DIR" && pwd -P) > "$INSTALL_DIR/.git/transcribe-managed"
 ok "код на месте: $INSTALL_DIR"
 
 # 5. Python deps
@@ -90,11 +134,17 @@ ok "Python deps"
 
 # 6. Symlink в ~/.local/bin (без sudo)
 mkdir -p "$BIN_DIR"
-ln -sf "$INSTALL_DIR/transcribe" "$BIN_DIR/transcribe"
+if [ ! -L "$BIN_DIR/transcribe" ]; then
+  ln -s "$INSTALL_DIR/transcribe" "$BIN_DIR/transcribe"
+fi
 ok "symlink: $BIN_DIR/transcribe -> $INSTALL_DIR/transcribe"
 
 # 7. HF-token wizard (пропускается в CI)
-if [ "${TRANSCRIBE_CI:-}" = "1" ]; then
+if [ -e "$ENV_FILE" ] && ! grep -Eq '^export HF_TOKEN=[a-zA-Z0-9_-]+$' "$ENV_FILE"; then
+  err "В $ENV_FILE есть пользовательские данные. Содержимое сохранено, проверь файл вручную."
+  exit 1
+fi
+if [ "${TRANSCRIBE_CI:-}" = "1" ] && [ ! -e "$ENV_FILE" ]; then
   umask 077
   printf 'export HF_TOKEN=%q\n' "ci-placeholder-not-valid" > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
@@ -103,13 +153,13 @@ fi
 
 hf_validate() {
   local token="$1"
-  curl -sf -H "Authorization: Bearer $token" \
+  printf 'Authorization: Bearer %s\n' "$token" | curl -sf -H @- \
     https://huggingface.co/api/whoami-v2 >/dev/null 2>&1
 }
 
 if [ -f "$ENV_FILE" ] && grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null; then
   ok "HF-токен уже настроен ($ENV_FILE)"
-elif [ -n "${HF_TOKEN:-}" ]; then
+elif [ "${TRANSCRIBE_SKIP_HF:-}" != 1 ] && [ -n "${HF_TOKEN:-}" ]; then
   run "нашёл HF_TOKEN в окружении, проверяю..."
   if hf_validate "$HF_TOKEN"; then
     umask 077
@@ -122,7 +172,9 @@ elif [ -n "${HF_TOKEN:-}" ]; then
   fi
 fi
 
-if [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null; then
+if [ "${TRANSCRIBE_SKIP_HF:-}" = 1 ]; then
+  ok "По умолчанию Nemotron определяет спикеров без токена. Для pyannote см. README."
+elif [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null; then
   # Читаем с /dev/tty — stdin может быть занят curl|bash
   if [ ! -t 0 ] && [ -r /dev/tty ]; then
     INPUT_TTY=/dev/tty
@@ -231,7 +283,7 @@ if [ -z "${INPUT_TTY:-}" ]; then
   fi
 fi
 
-if [ "$PATH_HAS_BIN" = "0" ]; then
+if [ "$PATH_HAS_BIN" = "0" ] && [ "${TRANSCRIBE_CI:-}" != "1" ] && [ "$BIN_DIR" = "$HOME/.local/bin" ]; then
   # Определяем какой shell и какой rc-файл правильно трогать
   USER_SHELL_NAME="$(basename "${SHELL:-/bin/zsh}")"
   case "$USER_SHELL_NAME" in
@@ -254,7 +306,7 @@ if [ "$PATH_HAS_BIN" = "0" ]; then
   echo "    $EXPORT_LINE"
   echo ""
   printf "Добавить автоматически? [Y/n]: "
-  read -r PATH_CHOICE <"$INPUT_TTY" || PATH_CHOICE=""
+  read -r PATH_CHOICE <"$INPUT_TTY" || PATH_CHOICE="n"
   PATH_CHOICE="${PATH_CHOICE:-y}"
 
   if [ "$PATH_CHOICE" = "y" ] || [ "$PATH_CHOICE" = "Y" ]; then
@@ -290,10 +342,9 @@ if [ "$PATH_HAS_BIN" = "1" ]; then
   echo "  transcribe --help"
   echo "  transcribe ~/Downloads/zoom.mp4"
 else
-  echo "После source/перезапуска терминала:"
-  echo "  transcribe --help"
-  echo "  transcribe ~/Downloads/zoom.mp4"
+  echo "Запуск по полному пути:"
+  echo "  \"$BIN_DIR/transcribe\" --help"
 fi
 echo ""
 echo "Обновиться позже: transcribe --update"
-echo "Снести: rm -rf $INSTALL_DIR $BIN_DIR/transcribe"
+echo "Удалить: $BIN_DIR/transcribe --uninstall"
