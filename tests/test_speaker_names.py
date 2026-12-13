@@ -35,6 +35,7 @@ class SpeakerNamesTests(AudioCase):
         self.asr.assert_not_called()
         self.diar.assert_not_called()
         data = json.loads(self.result.read_text())
+        self.assertEqual(data.pop("speaker_assignments")["SPEAKER_01"]["method"], "manual")
         self.assertEqual(data.pop("speaker_names"), {"SPEAKER_01": "Анна", "SPEAKER_00": "Иван Петров"})
         for seg, name in zip(self.doc["segments"], ["UNKNOWN", "Анна", "Анна", "Иван Петров"]):
             seg["speaker"] = name
