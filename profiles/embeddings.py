@@ -1,6 +1,7 @@
 """Offline WeSpeaker features from clean, non-overlapping mono speech."""
 import hashlib
 import math
+from pathlib import Path
 from functools import lru_cache
 
 import models
@@ -20,7 +21,7 @@ def weights(download=False):
         path, sha = folder / "pytorch_model.bin", SHA
         if not path.is_file() and download:
             from huggingface_hub import hf_hub_download
-            path = type(path)(hf_hub_download(WEIGHTS, path.name, revision=folder.name,
+            path = Path(hf_hub_download(WEIGHTS, path.name, revision=folder.name,
                                              cache_dir=str(models.HUB), token=False))
     if not path.is_file():
         raise ValueError("Нет весов WeSpeaker. Выполни transcribe --profiles prepare.")

@@ -112,3 +112,16 @@ def gallery(db):
             raise ValueError("Другая версия модели профилей. Нужна миграция.")
         result.setdefault(pid, (name, []))[1].append(json.loads(data))
     return result
+
+
+def preferences():
+    """Optional opt-out. Configuration never enables hands-free naming."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME", "~/.config")).expanduser()/"transcribe/config.toml"
+    if not config.is_file():
+        return True
+    import tomllib
+    with config.open("rb") as file:
+        settings = tomllib.load(file).get("profiles", {})
+    if not isinstance(settings, dict) or type(settings.get("enabled", True)) is not bool:
+        raise ValueError("В config.toml параметр profiles.enabled должен быть true или false.")
+    return settings.get("enabled", True)

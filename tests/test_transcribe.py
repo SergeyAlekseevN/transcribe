@@ -28,7 +28,7 @@ class AudioCase(unittest.TestCase):
             self.addCleanup(context.stop)
             return obj
 
-        stub(patch.dict(os.environ, HF_TOKEN="fake", TRANSCRIBE_DATA_DIR=str(self.root/"private")))
+        stub(patch.dict(os.environ, HF_TOKEN="fake", TRANSCRIBE_DATA_DIR=str(self.root/"private"), XDG_CONFIG_HOME=str(self.root/"config")))
         stub(patch("shutil.which", return_value="ffmpeg"))
         stub(patch.object(cli, "extract_audio", side_effect=extract))
         self.asr = stub(patch.object(cli, "transcribe", return_value={

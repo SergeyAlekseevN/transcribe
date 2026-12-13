@@ -66,10 +66,17 @@ def render(path, doc, before, selections, publish):
         publish(item, Path(tmp), named, before)
 
 
-def suggest(path, doc, before, wav, turns, gallery, publish, batch):
+def suggest(path, doc, before, wav, turns, gallery, publish, batch, auto_name=False):
     named_item(path).check_available(False)
     voices = examples(doc)
     suggestions = matching.rank(embeddings.samples(wav, turns), gallery)
+    if auto_name:
+        from .quality import enabled
+        if enabled(True) and suggestions and set(suggestions) == set(voices):
+            selections = {key: {"name": name, "method": "automatic"}
+                          for key, (_, name) in suggestions.items()}
+            render(path, doc, before, selections, publish)
+            return
     enqueue(path, before, suggestions)
     if batch or not sys.stdin.isatty():
         print("Имена ожидают проверки через transcribe --review.")
@@ -96,7 +103,8 @@ def pending(publish):
             path = Path(row["path"])
             if not path.is_absolute() or queue_path(path) != file:
                 raise ValueError("Неверный путь в очереди.")
-            if named_item(path).target(".json").exists():
+            if named_item(path).target(".json").is_file():
+                file.unlink()
                 print(f"Есть именованная копия, пропуск: {path}")
                 continue
             before = named_item(path).fingerprint()
