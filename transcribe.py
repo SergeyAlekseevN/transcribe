@@ -271,6 +271,8 @@ def audio_main() -> int:
     speakers.add_argument("--diarizer", choices=("nemotron", "pyannote"),
                           help="Модель диаризации. По умолчанию nemotron, при указании числа спикеров pyannote")
     speakers.add_argument("--no-diarization", action="store_true", help="Только текст и время, без разделения спикеров")
+    p.add_argument("--auto-name", action="store_true",
+                   help="Запросить автоподпись. До независимой проверки точности потребуется подтверждение")
     p.add_argument("--no-profiles", action="store_true", help="Не искать совпадения с голосовыми профилями")
     p.add_argument("--min-speakers", type=int, help="Нижняя граница числа спикеров")
     p.add_argument("--max-speakers", type=int, help="Верхняя граница числа спикеров")
@@ -282,6 +284,11 @@ def audio_main() -> int:
     p.add_argument("--dry-run", action="store_true", help="Показать очередь без записи и загрузки моделей")
     p.add_argument("--stable-age", type=int, help="Возраст готовой записи в секундах (по умолчанию 300)")
     args = p.parse_args()
+    if args.auto_name and (args.no_profiles or args.no_diarization):
+        p.error("--auto-name требует диаризации и профилей")
+    if args.auto_name and not args.dry_run:
+        from profiles import quality
+        args.auto_name = quality.enabled(True)
     if args.batch and args.output_dir:
         p.error("-o доступен для отдельного файла")
     if not args.batch and (args.dry_run or args.stable_age is not None):
@@ -352,13 +359,13 @@ def process(item: Recording, args) -> None:
         if turns and not args.no_profiles and merged:
             try:
                 from profiles import review, storage
-                if storage.database().exists():
+                if storage.database().exists() and storage.preferences():
                     with storage.store() as db:
                         gallery = storage.gallery(db)
                     if gallery:
                         path = item.target(".json")
                         fingerprint = review.named_item(path).fingerprint()
-                        review.suggest(path, data, fingerprint, wav_path, turns, gallery, publish, args.batch)
+                        review.suggest(path, data, fingerprint, wav_path, turns, gallery, publish, args.batch, args.auto_name)
             except (OSError, ValueError, RuntimeError, sqlite3.Error, ImportError, EOFError) as exc:
                 err(f"Расшифровка сохранена. Имена пропущены: {exc}")
 

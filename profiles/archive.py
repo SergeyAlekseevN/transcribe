@@ -41,7 +41,7 @@ def audio_path(path, doc, override=None):
             raise ValueError("У старого JSON нет SHA-256. Подтверди исходный файл через --audio.")
         return audio
     wav = path.with_suffix(".wav")
-    if not override and wav.is_file() and not wav.is_symlink() and wav.name != name:
+    if not override and wav.is_file() and not wav.is_symlink():
         expected = doc.get("wav_sha256")
         if expected and Recording(wav, path.parent, path.parent).fingerprint()["sha256"] == expected:
             return wav
