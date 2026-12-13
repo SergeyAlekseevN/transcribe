@@ -269,7 +269,8 @@ def main() -> int:
             return run_batch(source, args, process)
         if not source.is_file():
             raise FileNotFoundError(f"Файл не найден: {source}")
-        output = (args.output_dir or source.parent / "transcripts").expanduser().resolve()
+        # Keep the final path component intact for Recording.check_available.
+        output = (args.output_dir or source.parent / "transcripts").expanduser().absolute()
         process(Recording(source, output, output), args)
         return 0
     except (OSError, ValueError, ImportError, subprocess.CalledProcessError, _AuthError, RuntimeError) as exc:

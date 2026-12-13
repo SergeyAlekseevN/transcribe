@@ -32,9 +32,17 @@ fi
 git -C "$INSTALL_DIR" diff --cached --quiet HEAD -- || fail "Есть изменения в индексе Git."
 git -C "$INSTALL_DIR" diff --quiet -- || fail "Есть локальные правки."
 [ "$(git -C "$INSTALL_DIR" branch --show-current)" = main ] &&
-  [ "$(git -C "$INSTALL_DIR" rev-parse HEAD)" = "$(git -C "$INSTALL_DIR" rev-parse origin/main)" ] &&
-  [ "$(git -C "$INSTALL_DIR" for-each-ref --format='%(refname)' refs/heads refs/stash)" = refs/heads/main ] ||
-  fail "Проверь локальные ветки, коммиты и stash."
+  [ "$(git -C "$INSTALL_DIR" rev-parse HEAD)" = "$(git -C "$INSTALL_DIR" rev-parse refs/remotes/origin/main)" ] ||
+  fail "Проверь локальные ветки и коммиты."
+# A tag, notes ref or detached worktree may be the only owner of local work.
+refs=$(git -C "$INSTALL_DIR" for-each-ref --format='%(refname)')
+while IFS= read -r ref; do
+  case "$ref" in
+    refs/heads/main|refs/remotes/origin/main|refs/remotes/origin/HEAD) ;;
+    *) fail "Дополнительная ссылка Git: $ref. Проверь её перед удалением." ;;
+  esac
+done <<< "$refs"
+[ ! -e "$INSTALL_DIR/.git/worktrees" ] || fail "Проверь дополнительные рабочие деревья Git."
 env_file="$INSTALL_DIR/.env"
 if [ -L "$env_file" ]; then
   fail ".env является ссылкой. Проверь её перед удалением."

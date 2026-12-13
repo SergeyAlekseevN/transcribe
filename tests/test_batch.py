@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import unittest
 from pathlib import Path
@@ -73,6 +75,69 @@ class BatchTests(AudioCase):
         src.write_bytes(b"more audio")
         self.assertNotEqual(self.scan("zoom", "--stable-age", 0), 0)
         self.assertEqual(self.extracted, [src])
+
+    def test_same_size_and_timestamp_do_not_prove_completion(self):
+        src = self.clip("meeting/a.m4a")
+        stat = src.stat()
+        self.assertEqual(self.scan(), 0)
+        result = src.parent / "transcripts/a.json"
+        saved = result.read_bytes()
+        self.assertEqual(json.loads(saved)["source"]["sha256"], hashlib.sha256(b"audio").hexdigest())
+        src.write_bytes(b"other")
+        os.utime(src, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertEqual(self.scan("zoom", "--dry-run"), 1)
+        self.assertEqual(self.scan(), 1)
+        self.assertEqual(result.read_bytes(), saved)
+        self.assertEqual(self.extracted, [src])
+
+    def test_unverified_old_results_are_conflicts(self):
+        src = self.clip("meeting/a.m4a")
+        self.assertEqual(self.scan("zoom", "--whisper"), 0)
+        result = src.parent / "transcripts/a.json"
+        data = json.loads(result.read_text())
+        data["source"].pop("sha256", None)
+        result.write_text(json.dumps(data))
+        self.assertEqual(self.scan("zoom", "--whisper"), 1)
+        for key in ("source", "speakers", "diarization"):
+            data.pop(key)
+        result.write_text(json.dumps(data))
+        self.assertEqual(self.scan("zoom", "--whisper", "--min-speakers", 6), 1)
+        self.assertEqual(json.loads(result.read_text()), data)
+        self.assertEqual(self.extracted, [src])
+
+    def test_unsafe_log_never_touches_audio(self):
+        for mode, name, log_name in [
+            ("zoom", "zoom/a.m4a", "zoom/transcripts/transcribe.log"),
+            ("memos", "memo/audio/b.m4a", "memo/logs/transcribe.log"),
+        ]:
+            src = self.clip(name)
+            log = self.root / log_name
+            log.parent.mkdir(parents=True)
+            for link in (os.link, os.symlink):
+                with self.subTest(mode=mode, link=link.__name__):
+                    link(src, log)
+                    try:
+                        self.assertEqual(self.scan(mode, "--dry-run"), 1)
+                        self.assertEqual(self.scan(mode), 1)
+                        self.assertEqual(src.read_bytes(), b"audio")
+                        self.assertFalse(self.extracted)
+                    finally:
+                        log.unlink()
+
+    def test_log_swapped_after_preview_is_checked_on_open(self):
+        src = self.clip("meeting/a.m4a")
+        log = src.parent / "transcripts/transcribe.log"
+        original = os.open
+
+        def swap(path, flags, *args, **kwargs):
+            if Path(path).name == log.name and not log.exists():
+                os.link(src, log)
+            return original(path, flags, *args, **kwargs)
+
+        with patch("os.open", side_effect=swap):
+            self.assertEqual(self.scan(), 1)
+        self.assertEqual(src.read_bytes(), b"audio")
+        self.assertFalse(self.extracted)
 
     def test_no_symlink_traversal(self):
         target = self.root / "unrelated"

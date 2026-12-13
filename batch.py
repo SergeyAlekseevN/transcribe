@@ -1,6 +1,8 @@
 """One-pass discovery and completion checks. No model or scheduler imports."""
 
+import hashlib
 import json
+import os
 import stat
 import sys
 import time
@@ -18,8 +20,13 @@ class Recording:
         return self.output / (self.source.stem + suffix)
 
     def fingerprint(self):
-        stat = self.source.stat()
-        return {"name": self.source.name, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        digest = hashlib.sha256()
+        with self.source.open("rb") as audio:
+            info = os.fstat(audio.fileno())
+            for block in iter(lambda: audio.read(1024 * 1024), b""):
+                digest.update(block)
+        return {"name": self.source.name, "size": info.st_size, "mtime_ns": info.st_mtime_ns,
+                "sha256": digest.hexdigest()}
 
     def extensions(self, keep_wav):
         # Publish the JSON completion record last.
@@ -44,22 +51,42 @@ class Recording:
             return False
         if data["segments"] and any(not p.stat().st_size for p in paths):
             return False
-        if data.get("diarization", True) != (not args.no_diarization):
+        if data.get("diarization") != (not args.no_diarization):
             return False
         if data.get("language") != args.language or data.get("model") != args.model:
             return False
-        if "source" in data:
-            return (data["source"] == self.fingerprint()
-                    and data.get("speakers") == [args.min_speakers, args.max_speakers])
-        # Older releases have no source fingerprint.
-        return all(p.stat().st_mtime_ns >= self.source.stat().st_mtime_ns for p in paths)
+        # Older outputs without a digest or speaker settings cannot prove a match.
+        return (data.get("speakers") == [args.min_speakers, args.max_speakers]
+                and data.get("source") == self.fingerprint())
+
+    def check_log(self):
+        log = self.log_dir / "transcribe.log"
+        if self.log_dir.is_symlink():
+            raise ValueError(f"Папка журнала является ссылкой: {self.log_dir}")
+        try:
+            info = log.lstat()
+        except FileNotFoundError:
+            return log
+        self._validate_log(log, info)
+        return log
+
+    @staticmethod
+    def _validate_log(log, info):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f"Нужен обычный файл журнала без ссылок: {log}")
 
     def record(self, status):
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        log = self.log_dir / "transcribe.log"
-        if self.log_dir.is_symlink() or log.is_symlink() or (log.exists() and not log.is_file()):
-            raise ValueError(f"Неподходящий путь журнала: {log}")
-        with log.open("a", encoding="utf-8") as f:
+        log = self.check_log()
+        # Recheck the opened inode before writing, even if the path changed.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+        directory = os.open(self.log_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open(log.name, flags, 0o600, dir_fd=directory)
+        finally:
+            os.close(directory)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            self._validate_log(log, os.fstat(f.fileno()))
             print(time.strftime("%Y-%m-%d %H:%M:%S"), repr(self.source.name), status, file=f)
 
 
@@ -124,6 +151,7 @@ def run_batch(root, args, process):
                 continue
             item.check_available(args.keep_wav)
             if args.dry_run:
+                item.check_log()
                 counts["ready"] += 1
                 print(f"К обработке: {item.source} → {item.output}")
                 continue

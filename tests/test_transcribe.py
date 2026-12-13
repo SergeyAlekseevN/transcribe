@@ -44,6 +44,17 @@ class AudioCase(unittest.TestCase):
 
 
 class SingleTests(AudioCase):
+    def test_output_link_rejected_before_resolving_it(self):
+        src = self.root / "note.m4a"
+        src.write_bytes(b"original")
+        out = self.root / "transcripts"
+        target = self.root / "elsewhere"
+        out.symlink_to(target)
+        for options in ([], ["-o", out]):
+            self.assertEqual(self.run_cli(src, *options), 1)
+            self.assertFalse(target.exists())
+        self.assertFalse(self.extracted)
+
     def test_same_directory_preserves_original(self):
         src = self.root / "звук.wav"
         src.write_bytes(b"original")

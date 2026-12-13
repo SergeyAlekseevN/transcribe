@@ -151,6 +151,26 @@ esac""")
         self.run_cmd(self.link, "--uninstall", ok=False)
         self.assertEqual(original.read_bytes(), b"original")
 
+    def test_commit_only_reachable_by_tag_survives(self):
+        self.install()
+        git = ("git", "-C", self.dest)
+        commit = self.run_cmd(*git, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                              "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "unique").strip()
+        self.run_cmd(*git, "tag", "local-only", commit)
+        self.run_cmd(self.link, "--uninstall", ok=False)
+        self.assertEqual(self.run_cmd(*git, "rev-parse", "local-only").strip(), commit)
+        self.assertTrue(self.link.is_symlink())
+
+    def test_linked_worktree_metadata_blocks_removal(self):
+        self.install()
+        metadata = self.dest / ".git/worktrees/other"
+        metadata.mkdir(parents=True)
+        (metadata / "HEAD").write_text(self.run_cmd("git", "-C", self.dest, "rev-parse", "HEAD"))
+        (metadata / "gitdir").write_text(str(self.home / "unmounted/.git") + "\n")
+        self.run_cmd(self.link, "--uninstall", ok=False)
+        self.assertTrue(metadata.is_dir())
+        self.assertTrue(self.link.is_symlink())
+
     def test_unmanaged_checkout(self):
         self.env["TRANSCRIBE_INSTALL_DIR"] = str(self.origin)
         self.run_cmd("bash", ROOT / "uninstall.sh", ok=False)
