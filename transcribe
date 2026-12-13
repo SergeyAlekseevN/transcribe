@@ -51,6 +51,15 @@ if [ "${1:-}" = "--uninstall" ]; then
   fi
 fi
 
+# These commands also work before setup and never need the token from .env.
+case "${1:-}" in
+  --doctor|--name-speakers)
+    python="$DIR/.venv/bin/python"
+    if [ ! -x "$python" ]; then python=python3; fi
+    exec "$python" -B "$DIR/transcribe.py" "$@"
+    ;;
+esac
+
 if [ ! -x "$DIR/.venv/bin/python" ]; then
   case " $* " in
     *" --help "*|*" -h "*|*" --dry-run "*) exec python3 -B "$DIR/transcribe.py" "$@" ;;

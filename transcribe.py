@@ -2,13 +2,18 @@
 """
 Локальная расшифровка аудио и видео с временными метками и спикерами.
 
+  ./transcribe --doctor
   ./transcribe meeting.mp4
+  ./transcribe --name-speakers transcripts/meeting.json
+  ./transcribe --name-speakers transcripts/meeting.json --speaker Анна --speaker Иван
   ./transcribe --batch zoom ~/Recordings/Zoom --dry-run
   ./transcribe --batch memos ~/Recordings/Memos --no-diarization
 
 По умолчанию GigaAM распознаёт речь, Nemotron 3 определяет до 8 голосов.
 Границы числа спикеров включают pyannote. Для его первой загрузки нужен HF_TOKEN.
 """
+
+from __future__ import annotations
 
 import argparse
 import json
@@ -218,6 +223,24 @@ def write_txt(segments: list, path: Path) -> None:
 
 
 def main() -> int:
+    # Separate parsers prevent audio options from being silently ignored.
+    try:
+        if sys.argv[1:2] == ["--doctor"]:
+            import doctor
+            return doctor.main(sys.argv[2:])
+        if sys.argv[1:2] == ["--name-speakers"]:
+            import speaker_names
+            return speaker_names.main(sys.argv[2:], publish)
+        return audio_main()
+    except (OSError, ValueError, ImportError, subprocess.CalledProcessError, _AuthError, RuntimeError) as exc:
+        err(str(exc))
+        return 1
+    except (EOFError, KeyboardInterrupt):
+        err("Выполнение прервано.")
+        return 130
+
+
+def audio_main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("input", type=Path, help="Файл аудио или видео, для --batch укажи каталог")
     p.add_argument("-o", "--output-dir", type=Path, default=None,
@@ -272,19 +295,15 @@ def main() -> int:
         args.model = models.GIGAAM
     models.configure_cache()
 
-    try:
-        source = args.input.expanduser().resolve()
-        if args.batch:
-            return run_batch(source, args, process)
-        if not source.is_file():
-            raise FileNotFoundError(f"Файл не найден: {source}")
-        # Keep the final path component intact for Recording.check_available.
-        output = (args.output_dir or source.parent / "transcripts").expanduser().absolute()
-        process(Recording(source, output, output), args)
-        return 0
-    except (OSError, ValueError, ImportError, subprocess.CalledProcessError, _AuthError, RuntimeError) as exc:
-        err(str(exc))
-        return 1
+    source = args.input.expanduser().resolve()
+    if args.batch:
+        return run_batch(source, args, process)
+    if not source.is_file():
+        raise FileNotFoundError(f"Файл не найден: {source}")
+    # Keep the final path component intact for Recording.check_available.
+    output = (args.output_dir or source.parent / "transcripts").expanduser().absolute()
+    process(Recording(source, output, output), args)
+    return 0
 
 
 def process(item: Recording, args) -> None:
@@ -306,30 +325,34 @@ def process(item: Recording, args) -> None:
         extract_audio(item.source, wav_path)
         ok(f"аудио готово за {_fmt_elapsed(time.monotonic()-t_extract)}")
         merged = recognize(wav_path, args)
-        write_srt(merged, stage / "audio.srt")
-        write_txt(merged, stage / "audio.txt")
-        with (stage / "audio.json").open("w", encoding="utf-8") as f:
-            json.dump({"segments": merged, "language": args.language, "model": args.model,
-                       "diarization": not args.no_diarization, "diarizer": args.diarizer,
-                       "source": before, "speakers": [args.min_speakers, args.max_speakers]},
-                      f, ensure_ascii=False, indent=2)
-        if item.fingerprint() != before:
-            raise RuntimeError("Запись изменилась во время обработки. Повтори запуск позже.")
-        # link fails on collisions, including a simultaneous run. Roll back only our links.
-        published = []
-        try:
-            for ext in item.extensions(args.keep_wav):
-                src, dest = stage / ("audio" + ext), item.target(ext)
-                os.link(src, dest)
-                published.append((src, dest))
-        except BaseException:
-            for src, dest in published:
-                if dest.exists() and dest.samefile(src):
-                    dest.unlink()
-            raise
+        data = {"segments": merged, "language": args.language, "model": args.model,
+                "diarization": not args.no_diarization, "diarizer": args.diarizer,
+                "source": before, "speakers": [args.min_speakers, args.max_speakers]}
+        publish(item, stage, data, before, args.keep_wav)
 
     speakers = sorted({s["speaker"] for s in merged if s["speaker"]})
     ok("готово" + (f". спикеры: {', '.join(speakers)}" if speakers else ""))
+
+
+def publish(item, stage, data, before, keep_wav=False):
+    write_srt(data["segments"], stage / "audio.srt")
+    write_txt(data["segments"], stage / "audio.txt")
+    with (stage / "audio.json").open("w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
+    if item.fingerprint() != before:
+        raise RuntimeError("Исходный файл изменился во время обработки. Повтори запуск позже.")
+    # link fails on collisions, including a simultaneous run. Roll back only our links.
+    published = []
+    try:
+        for ext in item.extensions(keep_wav):
+            src, dest = stage / ("audio" + ext), item.target(ext)
+            os.link(src, dest)
+            published.append((src, dest))
+    except BaseException:
+        for src, dest in published:
+            if dest.exists() and dest.samefile(src):
+                dest.unlink()
+        raise
     log("вывод:\n  " + "\n  ".join(str(dest) for _, dest in published))
 
 
