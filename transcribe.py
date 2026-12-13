@@ -6,8 +6,8 @@
   ./transcribe --batch zoom ~/Recordings/Zoom --dry-run
   ./transcribe --batch memos ~/Recordings/Memos --no-diarization
 
-GigaAM Multilingual v2 по умолчанию. Для первой загрузки pyannote нужен
-HF_TOKEN с доступом к pyannote/speaker-diarization-community-1.
+По умолчанию GigaAM распознаёт речь, Nemotron 3 определяет до 8 голосов.
+Границы числа спикеров включают pyannote. Для его первой загрузки нужен HF_TOKEN.
 """
 
 import argparse
@@ -117,7 +117,9 @@ def transcribe(audio_path: Path, model: str, language: str) -> dict:
     )
 
 
-def diarize(audio_path: Path, min_speakers, max_speakers) -> list:
+def diarize(audio_path: Path, diarizer, min_speakers, max_speakers) -> list:
+    if diarizer == "nemotron":
+        return models.nemotron_turns(audio_path)
     from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError, HfHubHTTPError
     try:
         return models.speaker_turns(audio_path, min_speakers, max_speakers)
@@ -225,7 +227,10 @@ def main() -> int:
     model_choice.add_argument("--whisper", action="store_true", help="Использовать MLX Whisper large-v3-turbo")
     model_choice.add_argument("-m", "--model", help="Свой путь или идентификатор модели MLX Whisper")
     model_choice.add_argument("--precise", action="store_true", help="Использовать MLX Whisper large-v3")
-    p.add_argument("--no-diarization", action="store_true", help="Только текст и время, без pyannote и HF_TOKEN")
+    speakers = p.add_mutually_exclusive_group()
+    speakers.add_argument("--diarizer", choices=("nemotron", "pyannote"),
+                          help="Модель диаризации. По умолчанию nemotron, при указании числа спикеров pyannote")
+    speakers.add_argument("--no-diarization", action="store_true", help="Только текст и время, без разделения спикеров")
     p.add_argument("--min-speakers", type=int, help="Нижняя граница числа спикеров")
     p.add_argument("--max-speakers", type=int, help="Верхняя граница числа спикеров")
     p.add_argument("--keep-wav", action="store_true", help="Также сохранить подготовленный WAV")
@@ -244,10 +249,14 @@ def main() -> int:
         args.stable_age = 300
     if args.stable_age < 0:
         p.error("--stable-age должен быть неотрицательным")
-    if args.no_diarization and (args.min_speakers is not None or args.max_speakers is not None):
+    has_bounds = args.min_speakers is not None or args.max_speakers is not None
+    if args.no_diarization and has_bounds:
         p.error("Число спикеров неприменимо с --no-diarization")
-    if (args.batch == "zoom" and not args.no_diarization
-            and args.min_speakers is None and args.max_speakers is None):
+    if args.diarizer == "nemotron" and has_bounds:
+        p.error("Nemotron определяет число спикеров автоматически. Для границ укажи --diarizer pyannote.")
+    if not args.no_diarization and not args.diarizer:
+        args.diarizer = "pyannote" if has_bounds else "nemotron"
+    if args.batch == "zoom" and args.diarizer == "pyannote" and not has_bounds:
         args.min_speakers, args.max_speakers = 2, 3
     if args.batch == "memos":
         args.sequential = True
@@ -281,7 +290,7 @@ def main() -> int:
 def process(item: Recording, args) -> None:
     item.check_available(args.keep_wav)
     hf_token = os.environ.get("HF_TOKEN")
-    if not args.no_diarization and not hf_token and not models.local_snapshot(models.PYANNOTE):
+    if args.diarizer == "pyannote" and not hf_token and not models.local_snapshot(models.PYANNOTE):
         raise _AuthError("HF_TOKEN не установлен. Создай токен: https://huggingface.co/settings/tokens")
     if shutil.which("ffmpeg") is None:
         raise RuntimeError("ffmpeg не найден. Поставь: brew install ffmpeg")
@@ -301,7 +310,7 @@ def process(item: Recording, args) -> None:
         write_txt(merged, stage / "audio.txt")
         with (stage / "audio.json").open("w", encoding="utf-8") as f:
             json.dump({"segments": merged, "language": args.language, "model": args.model,
-                       "diarization": not args.no_diarization,
+                       "diarization": not args.no_diarization, "diarizer": args.diarizer,
                        "source": before, "speakers": [args.min_speakers, args.max_speakers]},
                       f, ensure_ascii=False, indent=2)
         if item.fingerprint() != before:
@@ -336,16 +345,16 @@ def recognize(wav_path, args):
             whisper_result = transcribe(wav_path, args.model, args.language)
         ok(f"транскрипция готова за {_fmt_elapsed(time.monotonic()-t0)}")
         t1 = time.monotonic()
-        run("диаризую (определяю спикеров)")
+        run(f"определяю спикеров ({args.diarizer})")
         with _Heartbeat("диаризация"):
-            diar_segments = diarize(wav_path, args.min_speakers, args.max_speakers)
+            diar_segments = diarize(wav_path, args.diarizer, args.min_speakers, args.max_speakers)
         ok(f"диаризация готова за {_fmt_elapsed(time.monotonic()-t1)}")
     else:
-        run(f"транскрибирую ({args.model}) + диаризую параллельно")
+        run(f"распознаю речь ({args.model}) и параллельно определяю спикеров ({args.diarizer})")
         with _Heartbeat("работа"):
             with ThreadPoolExecutor(max_workers=2) as ex:
                 tf = ex.submit(transcribe, wav_path, args.model, args.language)
-                df = ex.submit(diarize, wav_path, args.min_speakers, args.max_speakers)
+                df = ex.submit(diarize, wav_path, args.diarizer, args.min_speakers, args.max_speakers)
                 whisper_result = tf.result()
                 diar_segments = df.result()
         ok(f"обе фазы готовы за {_fmt_elapsed(time.monotonic()-t0)}")

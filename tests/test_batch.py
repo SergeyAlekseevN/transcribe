@@ -27,11 +27,39 @@ class BatchTests(AudioCase):
         self.clip("Встреча 1/transcripts/other.wav")
         self.assertEqual(self.scan(), 0)
         self.assertEqual(self.extracted, [a, b])
-        self.assertEqual(self.diar.call_args.args[-2:], (2, 3))
+        self.assertEqual(self.diar.call_args.args[1:], ("nemotron", None, None))
         self.assertEqual(self.scan(), 0)
         self.assertEqual(self.extracted, [a, b])
         self.assertEqual(self.scan("zoom", "--stable-age", 0), 0)
         self.assertEqual(self.extracted, [a, b, c])
+
+    def test_zoom_explicit_pyannote_preserves_legacy_results(self):
+        src = self.clip("room/a.m4a")
+        self.assertEqual(self.scan("zoom", "--diarizer", "pyannote"), 0)
+        self.assertEqual(self.diar.call_args.args[1:], ("pyannote", 2, 3))
+        path = src.parent / "transcripts/a.json"
+        data = json.loads(path.read_text())
+        self.assertEqual(data.pop("diarizer"), "pyannote")
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.scan("zoom", "--diarizer", "pyannote"), 0)
+        self.assertIn("Уже готово", self.out.getvalue())
+        self.assertEqual(self.scan(), 1)
+        self.assertEqual(self.extracted, [src])
+
+    def test_memos_backend_is_part_of_completion(self):
+        src = self.clip("rec/audio/a.m4a")
+        self.assertEqual(self.scan("memos"), 0)
+        self.assertEqual(self.diar.call_args.args[1:], ("nemotron", None, None))
+        self.assertEqual(self.scan("memos", "--diarizer", "nemotron"), 0)
+        self.assertEqual(self.scan("memos", "--diarizer", "pyannote"), 1)
+        self.assertEqual(self.extracted, [src])
+        path = src.parent.parent / "transcript/a.json"
+        data = json.loads(path.read_text())
+        data.pop("diarizer")
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.scan("memos"), 1)
+        self.assertEqual(self.scan("memos", "--diarizer", "pyannote"), 0)
+        self.assertIn("Уже готово", self.out.getvalue())
 
     def test_preview_has_no_side_effects(self):
         self.clip("date/Запись 1/audio/test.m4a")

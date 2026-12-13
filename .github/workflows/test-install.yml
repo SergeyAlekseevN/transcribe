@@ -54,7 +54,10 @@ jobs:
           test -x "$INSTALL_DIR/.venv/bin/python"
           test -f "$INSTALL_DIR/.env"
           test "$(git -C "$INSTALL_DIR" rev-parse HEAD)" = "$(git rev-parse HEAD)"
-          "$BIN_DIR/transcribe" --help
+          "$BIN_DIR/transcribe" --help | grep -F -- '--diarizer'
+          "$INSTALL_DIR/.venv/nemotron/bin/python" -I -B -c "from mlx_audio.vad import load"
+          "$INSTALL_DIR/.venv/nemotron/bin/python" -m pip check
+          "$INSTALL_DIR/.venv/bin/python" -m pip check
           "$INSTALL_DIR/.venv/bin/python" -c "import transformers, soundfile, sentencepiece, omegaconf"
           # venv должен уметь импортнуть mlx_whisper и pyannote.audio
           "$INSTALL_DIR/.venv/bin/python" -c "import mlx_whisper; print('mlx_whisper', mlx_whisper.__name__)"

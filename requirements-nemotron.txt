@@ -1,0 +1,2 @@
+# Install in .venv/nemotron, separately from GigaAM's Transformers 4.
+mlx-audio==0.6.10

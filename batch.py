@@ -53,6 +53,10 @@ class Recording:
             return False
         if data.get("diarization") != (not args.no_diarization):
             return False
+        # All speaker labels from releases before --diarizer came from pyannote.
+        legacy = "pyannote" if data["diarization"] else None
+        if data.get("diarizer", legacy) != args.diarizer:
+            return False
         if data.get("language") != args.language or data.get("model") != args.model:
             return False
         # Older outputs without a digest or speaker settings cannot prove a match.

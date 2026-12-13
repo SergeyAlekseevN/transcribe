@@ -8,6 +8,8 @@ REPO_URL="${TRANSCRIBE_REPO_URL:-https://github.com/SergeyAlekseevN/transcribe.g
 INSTALL_DIR="${TRANSCRIBE_INSTALL_DIR:-$HOME/.transcribe}"
 BIN_DIR="${TRANSCRIBE_BIN_DIR:-$HOME/.local/bin}"
 ENV_FILE="$INSTALL_DIR/.env"
+# Only pyannote needs a gated model. Its token wizard is opt-in.
+TRANSCRIBE_SKIP_HF="${TRANSCRIBE_SKIP_HF:-1}"
 
 # Цвет только если stdout — терминал
 if [ -t 1 ]; then
@@ -86,23 +88,23 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
 fi
 ok "ffmpeg"
 
-# 3.5 Python 3.10+. Default macOS CommandLineTools Python — 3.9, pyannote.audio 4.x нужна 3.10+.
+# 3.5 Python 3.11+ for mlx-audio.
 have_modern_python=0
-for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+for candidate in python3.13 python3.12 python3.11 python3; do
   if command -v "$candidate" >/dev/null 2>&1; then
     ver="$("$candidate" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>/dev/null || echo "0.0")"
     major="${ver%.*}"; minor="${ver#*.}"
-    if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ]; then
+    if [ "$major" -ge 3 ] && [ "$minor" -ge 11 ]; then
       have_modern_python=1
       break
     fi
   fi
 done
 if [ "$have_modern_python" = "0" ]; then
-  run "Python 3.10+ не найден, ставлю python@3.12 через brew..."
+  run "Python 3.11+ не найден, ставлю python@3.12 через brew..."
   brew install python@3.12
 fi
-ok "Python 3.10+"
+ok "Python 3.11+"
 
 # 4. Clone or update
 if [ -d "$INSTALL_DIR/.git" ]; then
@@ -171,7 +173,7 @@ elif [ "${TRANSCRIBE_SKIP_HF:-}" != 1 ] && [ -n "${HF_TOKEN:-}" ]; then
 fi
 
 if [ "${TRANSCRIBE_SKIP_HF:-}" = 1 ]; then
-  ok "Настройка pyannote пропущена. Используй --no-diarization."
+  ok "По умолчанию Nemotron определяет спикеров без токена. Для pyannote см. README."
 elif [ ! -f "$ENV_FILE" ] || ! grep -q "^export HF_TOKEN=" "$ENV_FILE" 2>/dev/null; then
   # Читаем с /dev/tty — stdin может быть занят curl|bash
   if [ ! -t 0 ] && [ -r /dev/tty ]; then

@@ -34,11 +34,12 @@ case "$1" in
     -c) echo 3.13 ;;
     --version) echo 'Python 3.13' ;;
     -m)
-        mkdir -p .venv/bin
-        touch .venv/pyvenv.cfg
-        cp "$0" .venv/bin/python
-        printf '#!/bin/bash\\nexit 0\\n' > .venv/bin/pip
-        chmod +x .venv/bin/pip ;;
+        test "$2" = venv
+        mkdir -p "$3/bin"
+        touch "$3/pyvenv.cfg"
+        cp "$0" "$3/bin/python"
+        printf '#!/bin/bash\\nexit 0\\n' > "$3/bin/pip"
+        chmod +x "$3/bin/pip" ;;
 esac""")
         self.origin.mkdir()
         self.run_cmd("git", "init", "--initial-branch=main", self.origin)
@@ -69,6 +70,7 @@ esac""")
     def test_lifecycle(self):
         self.install()
         self.assertTrue(self.link.is_symlink())
+        self.assertTrue((self.dest / ".venv/nemotron/bin/python").is_file())
         self.assertEqual((self.dest / ".env").stat().st_mode & 0o777, 0o600)
         (self.origin / "new.txt").write_text("upgrade")
         self.commit()
@@ -176,11 +178,20 @@ esac""")
         self.run_cmd("bash", ROOT / "uninstall.sh", ok=False)
         self.assertTrue(self.origin.is_dir())
 
-    def test_skip_does_not_store_token_or_run_wizard(self):
+    def test_default_does_not_store_token_or_run_wizard(self):
         self.env.pop("TRANSCRIBE_CI")
-        self.env.update(TRANSCRIBE_SKIP_HF="1", HF_TOKEN="fixture")
+        self.env.update(HF_TOKEN="fixture")
         self.script("curl", "exit 42")
         self.install()
         self.assertFalse((self.dest / ".env").exists())
         self.run_cmd(self.link, "--uninstall")
         self.assertFalse(self.dest.exists())
+
+    def test_nemotron_environment_cannot_be_a_symlink(self):
+        self.install()
+        env = self.dest / ".venv/nemotron"
+        other = self.home / "other"
+        env.rename(other)
+        env.symlink_to(other)
+        self.run_cmd("bash", self.dest / "setup.sh", ok=False)
+        self.assertTrue(env.is_symlink())
