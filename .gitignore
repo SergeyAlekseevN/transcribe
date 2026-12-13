@@ -18,3 +18,9 @@ transcripts/
 .DS_Store
 
 TODOS.md
+*.sqlite3
+*.sqlite3-*
+*.named.json
+*.named.txt
+*.named.srt
+*.enc
